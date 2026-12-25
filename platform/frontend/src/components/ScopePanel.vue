@@ -2,6 +2,7 @@
 import {computed,watch,onBeforeUnmount,ref} from 'vue'
 import {api} from '../api.js'
 import {scopeController} from '../m0Controllers.js'
+import ScopeQuestions from './ScopeQuestions.vue'
 import FeedbackPanel from './FeedbackPanel.vue'
 const props=defineProps({project:{type:Object,required:true},drafts:{type:Object,required:true},facetRefresh:Number})
 const emit=defineEmits(['saved'])
@@ -29,7 +30,6 @@ watch(()=>props.facetRefresh,async()=>{
 })
 function addCandidate(){details.value.candidates.push({id:crypto.randomUUID(),term:'',source:'manual',decision:'pending',replacement:'',relation:'related',parent_keyword:data.value.scope.core_keywords?.[0]||'',variant_selected:false});changed()}
 function addConflict(){details.value.conflicts.push({id:crypto.randomUUID(),description:'',resolution:''});changed()}
-const fields=['object','mechanism','method','outcome','context']
 const facetFields={object:'object',population:'object',mechanism:'mechanism',intervention:'method',
   method:'method',validation:'method',outcome:'outcome',context:'context'}
 function facetReferences(field){
@@ -42,7 +42,6 @@ const relationLabels={original:'原始词',synonym:'同义词（并入原词组�
 const modelStatusLabels={AVAILABLE:'已生成',DENIED:'未授权',UNCONFIGURED:'未配置',FAILED:'调用失败',QUOTA_EXHAUSTED:'额度用尽，已保留图谱建议'}
 const options={languages:{unlimited:'不限',zh:'中文',en:'英文',ja:'日文',de:'德文',fr:'法文',other:'其他'},literature_types:{unlimited:'不限',article:'研究论文',review:'综述',systematic_review:'系统综述',meta_analysis:'Meta分析',preprint:'预印本',conference:'会议论文',thesis:'学位论文',other:'其他'},patent_types:{unlimited:'不限',invention:'发明',utility_model:'实用新型',design:'外观设计',other:'其他'}}
 function toggleBoundary(key,value,checked){let values=details.value.boundary[key];values=checked?(value==='unlimited'?['unlimited']:[...values.filter(v=>v!=='unlimited'),value]):values.filter(v=>v!==value);details.value.boundary[key]=values.length?values:['unlimited'];changed()}
-function statusChanged(field){const value=details.value.research_fields[field];if(value.status!=='answered')value.selected=[];changed()}
 const expanded=ref({})
 const groups=computed(()=>{
   if(!data.value||!details.value)return []
@@ -90,15 +89,11 @@ function changeKeywords(event){data.value.scope.core_keywords=event.target.value
           <button :disabled="!selectedTerms.length" @click="command('save',{bulk_ids:selectedTerms.map(item=>item.id)})">确认所选 {{selectedTerms.length}} 个词</button>
         </article>
         <article class="card"><h3>原始关键词</h3><p>修改关键词后先保存草稿；既有决定保留并标为待复核。</p><textarea :value="data.scope.core_keywords.join('，')" @change="changeKeywords" /></article>
+      </fieldset>
+      <ScopeQuestions v-if="details.schema_version===2" :fields="details.research_fields" :labels="labels" :references="facetReferences"
+            :suggestions="suggestions" :readonly="readonly||busy" @changed="changed" @select="selectOption"/>
+      <fieldset :disabled="busy||readonly" class="scope-fields">
         <template v-if="details.schema_version===2">
-          <article class="card" v-for="field in fields" :key="field"><h3>{{labels[field]}}</h3>
-            <ul v-if="facetReferences(field).length"><li v-for="(row,index) in facetReferences(field)" :key="index">分面参考：{{row.label}}（{{row.source.source==='user'?'人工定义':row.source.source==='graph'?'图谱':'领域模板'}}）</li></ul>
-            <p v-if="field==='mechanism'">以下均为机制假设，不能视为已证实事实。</p>
-            <label>回答状态<select v-model="details.research_fields[field].status" @change="statusChanged(field)"><option value="unanswered">待回答</option><option value="answered">已回答</option><option value="not_applicable">不适用</option><option value="exploratory">暂未确定，探索中</option></select></label>
-            <template v-if="suggestions?.status==='ready'"><p>{{suggestions.result.fields[field].question}}</p><label v-for="option in suggestions.result.fields[field].options" :key="option.id"><input type="checkbox" :checked="details.research_fields[field].selected.includes(option.id)" @change="selectOption(field,option,$event.target.checked)">{{option.text}}<small>理由：{{option.reason}} · 来源：本项目模型建议</small></label></template>
-            <label>填写或编辑答案<textarea v-model="details.research_fields[field].text" maxlength="2000" @input="changed" /></label>
-            <label v-if="details.research_fields[field].review_required"><input type="checkbox" @change="details.research_fields[field].review_required=false;changed()">已复核上一版本答案</label>
-          </article>
           <article class="card"><h3>时间与类型边界</h3><p>默认不限；自定义起止日期包含当日。文献按发表日期；未知日期或日期精度不足的记录需要人工核对。</p>
             <label>起始日期<input type="date" :value="details.boundary.start||''" @input="details.boundary.start=$event.target.value||null;changed()"></label><label>结束日期<input type="date" :value="details.boundary.end||''" @input="details.boundary.end=$event.target.value||null;changed()"></label>
             <button @click="details.boundary.start=null;details.boundary.end=null;changed()">日期不限</button>

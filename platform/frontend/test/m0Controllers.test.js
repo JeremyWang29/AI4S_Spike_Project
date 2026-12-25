@@ -37,6 +37,23 @@ test('suggestions require a saved scope and permission changes do not generate a
  assert.equal(calls,0);assert.equal(c.error.value.code,'UNSAVED_SCOPE')
  await c.setExternal(true);assert.equal(calls,0)
 })
+test('a suggested answer can be selected and removed without deleting typed text',async()=>{
+ const initial=result(1)
+ initial.scope.details.research_fields={object:{status:'answered',text:'食管鳞癌',selected:[]}}
+ const c=scopeController({api:{scope:async()=>initial},project:()=>({id:'a'}),emit:()=>{}})
+ await c.load()
+ const option={id:'a1',text:'患者'}
+ c.selectOption('object',option,true)
+ const field=c.details.value.research_fields.object
+ assert.equal(field.text,'食管鳞癌；患者')
+ c.selectOption('object',option,false)
+ assert.equal(field.text,'食管鳞癌')
+ field.text=''
+ c.selectOption('object',option,true)
+ c.selectOption('object',option,false)
+ assert.equal(field.status,'unanswered')
+ assert.deepEqual(field.selected,[])
+})
 test('ready suggestions enter the saved scope draft for individual review',async()=>{
  const term={id:'graph-term-1',term:'ferroptosis',source:'graph',parent_keyword:'铁死亡',decision:'pending'}
  const api={scope:async()=>result(1),suggestions:async()=>({id:'receipt-1',status:'ready',result:{terms:[term]}})}

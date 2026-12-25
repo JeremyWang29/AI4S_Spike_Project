@@ -77,9 +77,24 @@ export function scopeController({api,project,emit,drafts={}}){
   }
   function selectOption(field,option,selected){
     const value=details.value.research_fields[field]
+    value.selected??=[]
     value.selected=selected?[...new Set([...value.selected,option.id])]:value.selected.filter(id=>id!==option.id)
-    if(selected){value.status='answered';value.text=[value.text,option.text].filter(Boolean).join('；');value.review_required=false}
-    else value.review_required=true
+    if(selected){
+      const previous=value.text
+      value.text=[previous,option.text].filter(Boolean).join('；')
+      value.status='answered'
+    }else{
+      const padded='；'+value.text+'；'
+      const fragment='；'+option.text+'；'
+      const index=padded.indexOf(fragment)
+      if(index>=0 && index===padded.lastIndexOf(fragment) && !value.review_required){
+        value.text=(padded.slice(0,index)+padded.slice(index+fragment.length-1)).slice(1,-1)
+      }else value.review_required=true
+      if(!value.text.trim()){
+        value.status='unanswered'
+        value.selected=[]
+      }
+    }
     changed()
   }
   function syncRevision(revision){if(data.value&&!busy.value&&!error.value&&revision>data.value.project_revision&&!dirty.value)data.value.project_revision=revision}
