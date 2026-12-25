@@ -12,7 +12,8 @@ if AI4S_ENV != "development" and (len(SECRET_KEY) < 32 or SECRET_KEY.startswith(
 DEBUG = os.getenv("AI4S_DEBUG", "0") == "1"
 if AI4S_ENV != "development" and DEBUG:
     raise ImproperlyConfigured("DEBUG is forbidden outside development")
-ALLOWED_HOSTS = [x for x in os.getenv("AI4S_ALLOWED_HOSTS", "localhost,127.0.0.1").split(",") if x]
+_local_hosts = "localhost,127.0.0.1,[::1]" if AI4S_ENV == "development" else "localhost,127.0.0.1"
+ALLOWED_HOSTS = [x for x in os.getenv("AI4S_ALLOWED_HOSTS", _local_hosts).split(",") if x]
 _default_csrf_origins = "http://localhost:5173,http://127.0.0.1:5173" if DEBUG else ""
 CSRF_TRUSTED_ORIGINS = [x for x in os.getenv("AI4S_CSRF_TRUSTED_ORIGINS", _default_csrf_origins).split(",") if x]
 ROOT_URLCONF = "config.urls"

@@ -80,7 +80,8 @@ def decompose(snapshot, template):
     title_entities = {b["block_key"] for b in blocks if b["facet_type"] in ("entity", "unresolved") and any(s["source"] == snapshot["title_source"] for s in b["source_spans"])}
     keyword_entities = {b["block_key"] for b in blocks if b["facet_type"] in ("entity", "unresolved") and any(s["source"].startswith("scope.core_keywords") for s in b["source_spans"])}
     if title_entities and keyword_entities and title_entities != keyword_entities:
-        unresolved.append({"code": "TITLE_KEYWORD_CONFLICT", "message": "题目与关键词研究实体不一致，请人工确认", "source_spans": sources})
+        unresolved.append({"code": "TITLE_KEYWORD_CONFLICT", "message": "题目与关键词研究实体不一致，请人工确认", "source_spans": sources,
+                           "entity_refs": sorted(title_entities | keyword_entities)})
     unresolved.append({"code": "DECOMPOSITION_REVIEW_REQUIRED", "message": "规则拆分需人工核对未识别语义与任务边界", "source_spans": sources})
     if not blocks:
         unresolved.append({"code": "MANUAL_DECOMPOSITION_REQUIRED", "message": "题目尚无可确定概念，请人工拆分", "source_spans": sources})
@@ -112,6 +113,9 @@ def decompose(snapshot, template):
             "source_spans": [{"source": "concept.typed_terms", "text": term["term"], "fragment": term["term"], "start": 0, "end": len(term["term"])}],
             "term_refs": [ref], "relation_hypotheses": []})
         variant = task("V" + str(index + 1), "补充相关词" if term["relation"] == "related" else "已确认扩展／聚焦变体", key, "cross_disease_supplement")
+        if re.fullmatch(r"[A-Z][A-Z0-9]{1,}", term["term"]) and term["term"].casefold() not in recognized:
+            unresolved.append({"code": "TERM_MEANING_UNRESOLVED", "message": "请确认补查缩写的含义：" + term["term"],
+                               "block_refs": [key]})
         variant["expansion_conditions"] = ["父关键词：" + term.get("parent_keyword", "")]
         tasks.append(variant)
     first = [t["task_key"] for t in tasks]

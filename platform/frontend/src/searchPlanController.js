@@ -13,7 +13,7 @@ async function load(){
 async function create(){
   if(busy.value||!inputs.value)return
   const current=generation,projectId=project().id
-  const body={...inputs.value,...(title.value.trim()?{research_title:title.value}:{})}
+  const body={...inputs.value,...(!inputs.value.confirmation_id&&title.value.trim()?{research_title:title.value}:{})}
   const signature=JSON.stringify(body)
   if(!attempt||attempt.signature!==signature)attempt={signature,key:crypto.randomUUID()}
   busy.value=true;error.value=null

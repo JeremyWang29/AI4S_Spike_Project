@@ -5,11 +5,17 @@ from modules.retrieval import views as retrieval
 from modules.projects import suggestions, feedback
 
 urlpatterns = [
+    path("api/v1/projects/<uuid:project_id>/search-facet-proposals/latest", retrieval.latest_facet_proposal),
+    path("api/v1/projects/<uuid:project_id>/search-facet-decisions", retrieval.facet_decisions),
+    path("api/v1/projects/<uuid:project_id>/search-facet-decisions/current", retrieval.current_facet_decision),
+    path("api/v1/admin/facet-templates", retrieval.facet_templates),
+    path("api/v1/admin/facet-templates/<int:template_id>/transitions", retrieval.facet_template_transition),
     path("api/v1/projects/<uuid:project_id>/scope/suggestions", suggestions.recommend),
     path("api/v1/projects/<uuid:project_id>/scope/external-processing", suggestions.external_processing),
     path("api/v1/projects/<uuid:project_id>/feedback", feedback.endpoint),
     path("api/v1/projects/<uuid:project_id>/search-plans", retrieval.collection),
     path("api/v1/search-plans/<uuid:plan_id>", retrieval.detail),
+    path("api/v1/search-plans/<uuid:plan_id>/task-answers", retrieval.task_answer),
     path("api/v1/health", views.health),
     path("api/v1/session/login", identity.session_login),
     path("api/v1/session/logout", identity.session_logout),

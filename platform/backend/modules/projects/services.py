@@ -28,11 +28,13 @@ def initial_details(keywords=()):
 
 def scope_payload(scope):
     return {"id": str(scope.id), "version": scope.version, "status": scope.status, "direction": scope.direction,
-            "core_keywords": scope.core_keywords, "details": scope.details,
+            "core_keywords": scope.core_keywords, "details": scope.details, "facet_decision_ref": scope.facet_decision_ref,
             "confirmed_at": scope.confirmed_at.isoformat() if scope.confirmed_at else None}
 
 
 def read_scope(project):
+    from .draft_scope import current as draft_confirmation
+    from modules.retrieval.facet_decisions import range_facet_context
     versions = list(project.constraints.order_by("-version"))
     from .suggestions import config
     provider = config()
@@ -46,6 +48,8 @@ def read_scope(project):
             if candidate.get('source') == 'graph' and not graph_candidate_is_current(candidate, graph_rows):
                 candidate['review_required'] = True
     return {"project_id": str(project.id), "external_processing_allowed": project.external_processing_allowed, "scope": current, "history": [scope_payload(item) for item in versions],
+            "facet_context": range_facet_context(project, versions[0] if versions else None),
+            "draft_confirmation": draft_confirmation(project, versions[0] if versions else None),
             "project_revision": project.revision, "groups": QUESTION_GROUPS,
             "providers": {"ai": "UNCONFIGURED" if not all(provider.get(k) for k in ('url','model','key')) else ('AVAILABLE' if project.external_processing_allowed else 'DENIED'), "knowledge_graph": "AVAILABLE" if graph_available else "NO_COVERAGE"}}
 
@@ -58,12 +62,19 @@ def confirmed_scope_dto(project):
         raise BusinessError("SCOPE_VERSION_BLOCKED", "请先确认当前范围", status=409, recovery="返回2A确认范围并刷新")
     content = {"direction": scope.direction, "core_keywords": scope.core_keywords,
                "answers": scope.details.get("answers", {}), "boundary": scope.details.get("boundary", {})}
+    from modules.retrieval.facet_decisions import range_facet_context
+    context = range_facet_context(project, scope)
+    if context and (context["applicability"] != "current" or context["ref"] != scope.facet_decision_ref):
+        raise BusinessError("FACET_SCOPE_REVIEW_REQUIRED", "请按当前分面决定重新确认范围", status=409)
+    if context:
+        content["facet_decision_ref"] = context["ref"]
+        content["facet_templates"] = context["templates"]
     return {"id": str(scope.id), "version": scope.version, "fingerprint": fingerprint(content),
             "project_id": str(project.id), "source": "confirmed_scope", "content": deepcopy(content)}
 
 
 def register_plan_dependencies(project, scope_id, concept_id, plan_id):
-    for source in (scope_id, concept_id):
+    for source in filter(None, (scope_id, concept_id)):
         DependencyEdge.objects.create(project=project, source_id=source, target_id=plan_id, target_kind="search_plan")
 
 
@@ -186,6 +197,9 @@ def scope_command(project, state, data):
         from .suggestions import verify_selections, reconcile
         verify_selections(project, scope, proposed)
         reconcile(proposed['candidates'])
+        if "bulk_ids" in data:
+            from .draft_scope import review_terms
+            review_terms(project, scope, proposed, data)
         if action == 'confirm' and any(c.get('conflict') and c['decision'] in ('accepted','replaced') and
                 (not c.get('relation_reviewed') or not str(c.get('relation_review_reason','')).strip())
                 for c in proposed['candidates']):
@@ -241,12 +255,23 @@ def scope_command(project, state, data):
                 invalid("新候选只能声明为人工输入")
             if collection == "candidates" and any(item["id"] not in previous_ids and item["source"] == "manual" and item.get("relation") == "original" for item in proposed[collection]):
                 invalid("原始关键词请在范围草稿中修改；人工候选请选择派生词关系")
+        from .draft_scope import current, carry_forward
+        previous_confirmation = current(project, scope) if action == "save" else None
         scope.details = proposed
         if "direction" in data: scope.direction = next_direction
         if next_keywords != scope.core_keywords: scope.core_keywords = next_keywords
         if action == "confirm":
+            from modules.retrieval.facet_decisions import range_facet_context
+            context = range_facet_context(project, scope)
+            if context or data.get("facet_decision_ref") is not None:
+                if (not context or context["applicability"] != "current"
+                        or data.get("facet_decision_ref") != context["ref"]):
+                    raise BusinessError("FACET_SCOPE_REVIEW_REQUIRED", "请复核当前分面后再确认范围", status=409)
+                scope.facet_decision_ref = context["ref"]
             scope.status, scope.confirmed_at = "confirmed", timezone.now()
         scope.save()
+        if action == "save":
+            carry_forward(project, scope, previous_confirmation)
         if action == "confirm":
             concept = freeze_concepts(project.id, scope)
             DependencyEdge.objects.create(project=project, source_id=scope.id, target_id=concept.id, target_kind="concept")
@@ -261,7 +286,7 @@ def rebuild_projection(project):
     confirmed = bool(scope and scope.status == "confirmed")
     steps = {"project": "complete", "scope": "complete" if confirmed else "current"}
     steps.update({step: "locked" for step in ("platforms", "exploration", "seeds", "evaluation", "corpus", "analysis")})
-    blockers = [] if confirmed else [{"code": "SCOPE_CONFIRMATION_REQUIRED", "message": "请完成范围访谈并确认", "recovery": "进入范围与概念步骤"}]
+    blockers = [] if confirmed else [{"code": "SCOPE_CONFIRMATION_REQUIRED", "message": "正式范围待确认，可先确认对象与主问题生成草稿", "recovery": "进入范围与概念步骤"}]
     if confirmed: blockers = [{"code": "M1_UNCONFIGURED", "message": "范围已保存；正式检索准备尚未启用", "recovery": "等待M1验收"}]
     watermark = Event.objects.filter(stream_id=project.id).aggregate(value=Max("stream_seq"))["value"] or 0
     projection, _ = WorkflowProjection.objects.update_or_create(project=project, defaults={"current_step": "scope",

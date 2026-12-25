@@ -1,5 +1,7 @@
 # T07 数据与 API 契约
 
+> T2.2 增量：最小确认、草稿／执行准入和分组决定以[简洁流程契约](../确认优先级技术契约.md)为准。
+
 <a id="module-entry"></a>
 
 > 主责模块：`all`｜计划阶段：M0—M6｜输入：业务对象和公开命令｜输出：稳定DTO、接口及一致性规则。
@@ -207,3 +209,9 @@ Gold候选导入／标注／冻结、按原式提交逐条命中核验、提交�
 <a id="22-t15-一级分面接口与版本引用"></a>
 <a id="24-t16-检索调优策略与试验接口"></a>
 <a id="26-t17-查全评估对象与接口"></a>
+
+## T2.1 文献执行与导入接口
+
+沿用 POST /search-runs、imports／finalize 和 result-populations 资源。创建运行固定 project、queryVersion、platformTarget、ruleVersion、executionMode（API／人工）和 purpose（正式来源／探索／语义补检）。API 执行以后台任务提交；入口检查权限、查询确认、来源许可、密钥及预算。重复命令复用运行；API 失败转人工时新建同源运行并关联原 runId。凭据引用不携带供应商密钥。
+
+imports 接收或内部接入 runId、批次身份、指纹、分页或导出范围、实际取得数及原始凭据引用。服务端核对批次与项目、运行和任务用途一致。finalize 固定 ResultPopulationVersion 及其来源集合、去重版本、覆盖状态；无法证实完整时标 incomplete 或 drifted，不按缺失判漏检。已固定总体不得静默补写。评估读取冻结总体引用，返回方案版本、范围、分母、未知数、资格与可披露指标；常规接口不返回独立标签或成员身份。

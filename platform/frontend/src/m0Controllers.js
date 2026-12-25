@@ -19,11 +19,16 @@ export function scopeController({api,project,emit,drafts={}}){
       else apply(result)
     }catch(e){if(current(ticket))error.value=e}finally{if(current(ticket))busy.value=false}
   }
-  async function command(action){
+  async function command(action,extra={}){
     if(busy.value||!data.value)return
     const id=project().id,ticket=gate.begin(id);busy.value=true;error.value=null
     try{
-      const input={action,expected_revision:data.value.project_revision,...(action==='edit'?{}:{details:clone(details.value),...(data.value.scope.core_keywords?{core_keywords:clone(data.value.scope.core_keywords)}:{})})}
+      const input={action,expected_revision:data.value.project_revision,...extra}
+      if(['save','confirm'].includes(action)){
+        input.details=clone(details.value)
+        if(data.value.scope.core_keywords)input.core_keywords=clone(data.value.scope.core_keywords)
+      }
+      if(action!=='edit'&&data.value.facet_context)input.facet_decision_ref=clone(data.value.facet_context.ref)
       attempt=creationAttempt(attempt,input)
       const result=await api.scopeCommand(id,input,attempt.key)
       if(current(ticket))apply(result)
@@ -77,7 +82,7 @@ export function scopeController({api,project,emit,drafts={}}){
     else value.review_required=true
     changed()
   }
-  function syncRevision(revision){if(data.value&&!busy.value&&!error.value&&revision>data.value.project_revision)data.value.project_revision=revision}
+  function syncRevision(revision){if(data.value&&!busy.value&&!error.value&&revision>data.value.project_revision&&!dirty.value)data.value.project_revision=revision}
   function dispose(){remember();active=false;gate.begin(null)}
   return {data,details,busy,error,dirty,saved,suggestions,changed,load,command,recommend,setExternal,selectOption,syncRevision,dispose}
 }

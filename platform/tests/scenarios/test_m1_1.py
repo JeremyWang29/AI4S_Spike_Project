@@ -37,6 +37,48 @@ class SearchPlanScenarios(TestCase):
     def post(self, body=None, key="draft-one"):
         return self.client.post(self.path, body or self.body, content_type="application/json", HTTP_IDEMPOTENCY_KEY=key)
 
+    def test_facet_confirmation_binds_new_scope_and_draft_without_rewriting_history(self):
+        from config.errors import BusinessError
+        from modules.retrieval.facets import proposal_for
+        from modules.retrieval.facet_decisions import save_decision, range_facet_context
+
+        project = self.project
+        old = project.constraints.get(status="confirmed")
+        legacy_plan = self.post()
+        self.assertEqual(legacy_plan.status_code, 201, legacy_plan.content)
+        project.refresh_from_db()
+        scope_command(project, None, {"action": "edit"})
+        draft = project.constraints.get(status="draft")
+
+        def choose(version, name):
+            proposal = proposal_for(project, draft)
+            save_decision(self.user, project.id, {
+                "expected_revision": proposal["project_revision"], "expected_decision_version": version,
+                "input_fingerprint": proposal["input_fingerprint"], "domain_codes": [],
+                "items": [{"label": name, "use": "core", "is_core_object": True}],
+            }, f"facet-{version}")
+            return range_facet_context(project, draft)["ref"]
+
+        ref = choose(0, "食管鳞癌")
+        details = deepcopy(draft.details)
+        with self.assertRaises(BusinessError):
+            scope_command(project, None, {"action": "confirm", "details": details})
+        scope_command(project, None, {"action": "confirm", "details": details, "facet_decision_ref": ref})
+        draft.refresh_from_db()
+        old.refresh_from_db()
+        self.assertIsNone(old.facet_decision_ref)
+        self.assertEqual(draft.facet_decision_ref, ref)
+        self.assertEqual(draft.details["answers"], details["answers"])
+        body = {"expected_revision": 0, **list_plans(self.user, project.id)["inputs"]}
+        response = self.post(body, "facet-plan")
+        self.assertEqual(response.status_code, 201, response.content)
+        self.assertEqual(response.json()["input_snapshot"]["scope"]["content"]["facet_decision_ref"], ref)
+        project.refresh_from_db()
+        choose(1, "更新的研究对象")
+        result = list_plans(self.user, project.id)
+        self.assertEqual(result["blocker"]["code"], "FACET_SCOPE_REVIEW_REQUIRED")
+        self.assertTrue(all(item["applicability"] == "needs_revalidation" for item in result["items"]))
+
     def test_psmb5_saved_draft_refresh_sources_and_partition(self):
         response = self.post()
         self.assertEqual(response.status_code, 201, response.content)

@@ -8,12 +8,14 @@ import PreviewBadge from './components/PreviewBadge.vue'
 import ProjectForm from './components/ProjectForm.vue'
 import WorkflowStepper from './components/WorkflowStepper.vue'
 import ScopePanel from './components/ScopePanel.vue'
+import FacetDecisionPanel from './components/FacetDecisionPanel.vue'
 import SearchPlanDraft from './components/SearchPlanDraft.vue'
 import AccountPanel from './components/AccountPanel.vue'
 
 const session=ref({authenticated:false,username:null}),projects=ref([]),selected=ref(null),preview=ref(null),pendingCreate=ref(null)
 const booting=ref(true),busy=ref(false),error=ref(null),showCreate=ref(false),moduleArea=ref('overview'),demoMode=ref(false)
 const showAccount=ref(false),scopeDrafts=ref({})
+const facetRefresh=ref(0)
 const scopeGroups=[
   {title:'对象与机制',fields:[['object','研究对象'],['mechanism','核心机制']]},
   {title:'方法与结局',fields:[['method','方法／干预'],['outcome','主要结局']]},
@@ -32,7 +34,7 @@ const sideBlockers=computed(()=>{
   if(!preview.value)return[]
   if(operationBlocked.value) return [{code:'PREDECESSOR_REQUIRED',message:'前序步骤尚未完成',recovery:'按顶部流程从最早未完成步骤继续'}]
   if(currentStep.value.id==='evaluation') return gate.value.blockers.map((message,index)=>({code:`EVAL_${index+1}`,message,recovery:'展开评估详情并修正后重新计算'}))
-  if(currentStep.value.id==='scope'&&!preview.value.scope.confirmed) return [{code:'SCOPE_CONFIRMATION_REQUIRED',message:'请完成范围访谈并确认',recovery:'填写所有范围字段并逐条处理候选词'}]
+  if(currentStep.value.id==='scope'&&!preview.value.scope.confirmed) return [{code:'SCOPE_CONFIRMATION_REQUIRED',message:'草稿只需确认对象和主问题',recovery:'正式范围确认可在详细设置中完成'}]
   if(currentStep.value.id==='platforms'&&!preview.value.selectedPlatforms.length) return [{code:'PLATFORM_REQUIRED',message:'尚未选择检索平台',recovery:'至少选择一个平台并核对生成式'}]
   if(currentStep.value.id==='corpus'&&!preview.value.stopDecision) return [{code:'STOP_DECISION_REQUIRED',message:'尚未记录本轮检索停止决定',recovery:'返回Gold与正式检索步骤'}]
   if(currentStep.value.id==='analysis'&&!preview.value.corpusFrozen) return [{code:'DATASET_SNAPSHOT_REQUIRED',message:'尚未冻结语料快照',recovery:'完成语料口径确认后冻结快照'}]
@@ -99,7 +101,11 @@ const percent=value=>`${(Number(value)*100).toFixed(1)}%`
             <article class="card source-card"><PreviewBadge :label="selected.demo?'示例项目 · 非服务器数据':'真实项目 · 范围与方案草稿已接入服务器'"/><h3>下一步：确认研究边界</h3><p>核心关键词只是范围访谈的起点，不会自动成为因果结论或已执行检索式。</p><button class="primary" @click="chooseStep(1)">进入范围与概念 →</button></article>
           </div>
 
-          <div v-else-if="currentStep.id==='scope'&&!selected.demo" class="panel-stack"><ScopePanel :key="selected.id" :project="selected" :drafts="scopeDrafts" @saved="scopeSaved"/><SearchPlanDraft :key="'plan-'+selected.id" :project="selected"/></div>
+          <div v-else-if="currentStep.id==='scope'&&!selected.demo" class="panel-stack">
+            <ScopePanel :key="selected.id" :project="selected" :facet-refresh="facetRefresh" :drafts="scopeDrafts" @saved="scopeSaved"/>
+            <FacetDecisionPanel :key="'facets-'+selected.id" :project="selected" @confirmed="facetRefresh++"/>
+            <SearchPlanDraft :key="'plan-'+selected.id+'-'+facetRefresh" :project="selected"/>
+          </div>
           <div v-else-if="currentStep.id==='scope'" class="panel-stack">
             <article v-for="group in scopeGroups" :key="group.title" class="card"><div class="card-title"><span class="overline">SCOPE INTERVIEW</span><PreviewBadge label="浏览器范围草稿 · 未写入服务器"/></div><h3>{{group.title}}</h3><div class="form-grid"><label v-for="field in group.fields" :key="field[0]">{{field[1]}}<input v-model="preview.scope[field[0]]" @change="updateScope"></label></div></article>
             <article class="card"><div class="card-title"><div><span class="overline">CONCEPT CANDIDATES</span><h3>候选词逐条决定</h3></div><PreviewBadge/></div><div class="suggestion" v-for="item in preview.suggestions" :key="item.id"><div><b>{{item.term}}</b><small>{{item.source}}</small></div><div><button :class="{chosen:item.decision==='accepted'}" @click="setSuggestion(item,'accepted')">接受</button><button :class="{chosen:item.decision==='modified'}" @click="setSuggestion(item,'modified')">修改后接受</button><button :class="{chosen:item.decision==='rejected'}" @click="setSuggestion(item,'rejected')">拒绝</button></div></div><label class="check-line"><input v-model="preview.scope.conflictsResolved" type="checkbox" @change="updateScope"> 已人工检查年份、类型和纳排条件，当前无未处理矛盾</label><div class="card-actions"><span>{{preview.scope.confirmed?'范围已确认；修改会使下游需重新验证。':scopeComplete?'必填范围已完整，请人工确认。':'请补全范围、处理所有候选词并确认无矛盾。'}}</span><button class="primary" :disabled="!scopeComplete" @click="confirmScope">确认范围 V{{(selected.scope_version||1)+(preview.scope.confirmed?1:0)}}</button></div></article>

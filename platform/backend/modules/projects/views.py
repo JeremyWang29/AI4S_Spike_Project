@@ -223,6 +223,8 @@ def projects_collection(request):
             payload={"project_id": str(project.id), "constraint_id": str(constraint.id), "scope_version": 1},
         )
         Outbox.objects.create(event=event)
+        from modules.retrieval.facets import generate_after_creation
+        transaction.on_commit(lambda: generate_after_creation(event), robust=True)
         audit(request.user, "project.create", project.id)
         services.rebuild_projection(project)
         payload = _project_payload(project)
@@ -409,6 +411,12 @@ def scope(request, project_id):
     if request.method == "GET":
         return JsonResponse(services.read_scope(_project(request.user, project_id)))
     if not isinstance(request.data, dict): validation.invalid()
+    if request.data.get("action") == "confirm_draft":
+        from .draft_scope import confirm
+        def confirm_draft(project, state, data):
+            confirm(project, request.user, data)
+            return services.read_scope(project)
+        return _mutate(request, project_id, "scope.confirm_draft", confirm_draft)
     return _mutate(request, project_id, "scope." + str(request.data.get("action", "")), services.scope_command)
 
 

@@ -19,8 +19,15 @@ def config():
     return getattr(settings, 'AI4S_SCOPE_PROVIDER', {})
 
 def inputs_for(project, scope):
+    from modules.retrieval.facet_decisions import range_facet_context
+
     fields = scope.details.get('research_fields', {})
+    context = range_facet_context(project, scope)
+    from .draft_scope import current
+    confirmation = current(project, scope)
     return {'title': project.name, 'direction': scope.direction, 'core_keywords': scope.core_keywords,
+            **({'draft_confirmation_id': confirmation['id']} if confirmation else {}),
+            **({'facet_decision_ref': context['ref'], 'facet_applicability': context['applicability']} if context else {}),
             'research_fields': {key: {'status': fields.get(key, {}).get('status'),
                 'text': fields.get(key, {}).get('text', '') if fields.get(key, {}).get('status') == 'answered' else ''}
                 for key in FIELDS}}
@@ -101,7 +108,13 @@ def recommend(request, project_id):
         scope=project.constraints.order_by('-version').first()
         if scope.status!='draft': raise BusinessError('SCOPE_IMMUTABLE','请先创建范围草稿',status=409)
         inputs=inputs_for(project,scope)
-        if any(inputs['research_fields'][key]['status'] not in ('answered','not_applicable','exploratory')
+        if inputs.get('facet_applicability') == 'needs_revalidation':
+            raise BusinessError('FACET_SCOPE_REVIEW_REQUIRED', '请先复核分面决定', status=409)
+        from .draft_scope import current
+        confirmation = current(project, scope)
+        if confirmation and confirmation["applicability"] != "current":
+            raise BusinessError("DRAFT_SCOPE_REQUIRED", "请先复核最小确认", status=409)
+        if not confirmation and any(inputs['research_fields'][key]['status'] not in ('answered','not_applicable','exploratory')
                or (inputs['research_fields'][key]['status']=='answered' and not inputs['research_fields'][key]['text'].strip()) for key in FIELDS):
             invalid('请先保存五项研究字段的明确状态')
         rows=graph_terms_for(project.id,scope.core_keywords)
@@ -132,8 +145,16 @@ def recommend(request, project_id):
             'model_status':model_status,'input_fingerprint':signature}
     try:
         if model_allowed:
-            generated=validate_output(http_generate({**inputs,'graph_context':shareable_graph_context(rows)},cfg),inputs)
-            result['fields']=generated['fields']
+            external_inputs = {key: value for key, value in inputs.items()
+                               if key not in ('facet_decision_ref', 'facet_applicability', 'draft_confirmation_id')}
+            if confirmation:
+                external_inputs["research_fields"] = {key: field for key, field in inputs["research_fields"].items()
+                                                     if field["status"] == "answered"}
+                external_inputs["research_fields"]["object"] = {"status": "answered", "text": confirmation["core_object"]}
+                external_inputs["main_question"] = confirmation["main_question"]
+            generated=validate_output(http_generate({**external_inputs,'graph_context':shareable_graph_context(rows)},cfg),inputs)
+            if not confirmation:
+                result['fields']=generated['fields']
             for index, term in enumerate(generated['terms']):
                 term['source_position']=f'model:{receipt.id}:terms:{index}'
             result['terms'].extend(generated['terms'])

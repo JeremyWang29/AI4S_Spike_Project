@@ -26,6 +26,7 @@ class ResearchConstraint(models.Model):
     core_keywords = models.JSONField(default=list)
     details = models.JSONField(default=dict)
     confirmed_at = models.DateTimeField(null=True)
+    facet_decision_ref = models.JSONField(null=True, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
 
     def save(self, *args, **kwargs):
@@ -36,6 +37,26 @@ class ResearchConstraint(models.Model):
     class Meta:
         app_label = "projects"
         constraints = [models.UniqueConstraint(fields=("project", "version"), name="project_constraint_version")]
+
+
+class DraftScopeConfirmation(models.Model):
+    """A draft-only decision, separate from formal ResearchConstraint approval."""
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    project = models.ForeignKey(Project, on_delete=models.CASCADE)
+    scope = models.ForeignKey(ResearchConstraint, on_delete=models.PROTECT)
+    version = models.PositiveIntegerField()
+    actor = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT)
+    created_at = models.DateTimeField(auto_now_add=True)
+    content = models.JSONField()
+    fingerprint = models.CharField(max_length=64)
+
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=("project", "version"), name="draft_scope_version")]
+
+    def save(self, *args, **kwargs):
+        if not self._state.adding:
+            raise ValueError("Draft confirmation is immutable")
+        return super().save(*args, **kwargs)
 
 
 class WorkflowProjection(models.Model):

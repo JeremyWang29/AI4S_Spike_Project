@@ -3,18 +3,41 @@ import {computed,watch,onBeforeUnmount,ref} from 'vue'
 import {api} from '../api.js'
 import {scopeController} from '../m0Controllers.js'
 import FeedbackPanel from './FeedbackPanel.vue'
-const props=defineProps({project:{type:Object,required:true},drafts:{type:Object,required:true}})
+const props=defineProps({project:{type:Object,required:true},drafts:{type:Object,required:true},facetRefresh:Number})
 const emit=defineEmits(['saved'])
 const controller=scopeController({api,project:()=>props.project,emit,drafts:props.drafts})
 const {data,details,busy,error,dirty,saved,changed,load,command,suggestions,recommend,setExternal,selectOption}=controller
 onBeforeUnmount(controller.dispose)
 const labels={object:'研究对象',mechanism:'核心机制',method:'方法／干预',outcome:'主要结局',context:'场景／人群',years:'年份（2020—2026）',languages:'语言',types:'文献类型',include:'纳入标准',exclude:'排除标准',resources:'资源条件'}
 const readonly=computed(()=>props.project.role==='reviewer'||data.value?.scope?.status==='confirmed')
+const core=ref(''),question=ref(''),checked=ref([])
+const confirmation=computed(()=>data.value?.draft_confirmation)
+watch(data, value=>{
+  if(!value?.scope)return
+  core.value=value.draft_confirmation?.core_object || value.scope.details.answers?.object ||
+    value.facet_context?.items.find(item=>item.is_core_object)?.label || ''
+  question.value=value.draft_confirmation?.main_question || props.project.name
+  checked.value=[]
+})
+const bulkTerms=computed(()=>details.value?.candidates.filter(item=>item.decision==='pending' &&
+  ['synonym','related'].includes(item.relation)&&!item.conflict&&!item.review_required&&!item.variant_selected)??[])
+const selectedTerms=computed(()=>bulkTerms.value.filter(item=>checked.value.includes(item.id)))
 watch(()=>props.project.id,async()=>{await load(true)},{immediate:true})
 watch(()=>props.project.revision,controller.syncRevision)
+watch(()=>props.facetRefresh,async()=>{
+  if(!dirty.value&&!busy.value) await load(false)
+})
 function addCandidate(){details.value.candidates.push({id:crypto.randomUUID(),term:'',source:'manual',decision:'pending',replacement:'',relation:'related',parent_keyword:data.value.scope.core_keywords?.[0]||'',variant_selected:false});changed()}
 function addConflict(){details.value.conflicts.push({id:crypto.randomUUID(),description:'',resolution:''});changed()}
 const fields=['object','mechanism','method','outcome','context']
+const facetFields={object:'object',population:'object',mechanism:'mechanism',intervention:'method',
+  method:'method',validation:'method',outcome:'outcome',context:'context'}
+function facetReferences(field){
+  const context=data.value?.facet_context
+  if(context?.applicability!=='current')return []
+  return context.items.filter(row=>!['deferred','not_in_scope'].includes(row.use)
+    && (row.is_core_object?'object':facetFields[row.source.key]||facetFields[row.source.relation])===field)
+}
 const relationLabels={original:'原始词',synonym:'同义词（并入原词组）',broader:'上位词（扩展变体）',narrower:'下位词（聚焦变体）',related:'相关词（仅补充检索）'}
 const modelStatusLabels={AVAILABLE:'已生成',DENIED:'未授权',UNCONFIGURED:'未配置',FAILED:'调用失败',QUOTA_EXHAUSTED:'额度用尽，已保留图谱建议'}
 const options={languages:{unlimited:'不限',zh:'中文',en:'英文',ja:'日文',de:'德文',fr:'法文',other:'其他'},literature_types:{unlimited:'不限',article:'研究论文',review:'综述',systematic_review:'系统综述',meta_analysis:'Meta分析',preprint:'预印本',conference:'会议论文',thesis:'学位论文',other:'其他'},patent_types:{unlimited:'不限',invention:'发明',utility_model:'实用新型',design:'外观设计',other:'其他'}}
@@ -34,7 +57,23 @@ function changeKeywords(event){data.value.scope.core_keywords=event.target.value
 </script>
 <template>
   <div class="panel-stack">
-    <p class="callout">保存五项研究状态后，可主动生成图谱和模型候选词。仅已回答内容用于建议；机制仍是待验证假设。每个派生词须逐条审核。</p>
+    <article class="card" v-if="data?.scope?.status==='draft'">
+      <h3>生成草稿前，确认两项</h3>
+      <p v-if="confirmation" role="status">草稿确认 V{{confirmation.version}} · {{confirmation.applicability==='current'?'已确认':'需复核'}} </p>
+      <p v-if="confirmation?.changes.length">变化项：{{confirmation.changes.join('、')}}。上次确认：{{confirmation.core_object}} · {{confirmation.main_question}}</p>
+      <fieldset :disabled="busy||project.role==='reviewer'">
+        <label>核心研究对象<input v-model="core" maxlength="240" placeholder="例如：食管鳞癌"></label>
+        <label>本轮主问题<textarea v-model="question" maxlength="2000"></textarea></label>
+        <p>五项范围和可选词可以稍后补充。草稿仅供核对，执行前还要确认任务。</p>
+        <button class="primary" :disabled="!core.trim()||!question.trim()||dirty||data.facet_context?.applicability==='needs_revalidation'"
+          @click="command('confirm_draft',{core_object:core,main_question:question})">确认对象与主问题</button>
+      </fieldset>
+      <p v-if="dirty">请先保存详细设置中的修改。</p>
+    </article>
+    <details :open="readonly||dirty||!!error">
+    <summary>展开详细设置 · 五项范围、词项与正式范围确认</summary>
+    <p class="callout">可按已保存的回答主动请求候选词。歧义和来源冲突需单独核查。</p>
+    <p v-if="data?.facet_context">分面决定 V{{data.facet_context.ref.version}} · {{data.facet_context.applicability==='current'?'仅作填写参考，请自行确认答案':'当前建议已变化，请先复核分面'}}</p>
     <div v-if="data?.scope?.status==='draft'&&project.role!=='reviewer'"><p>图谱：{{data.providers.knowledge_graph==='AVAILABLE'?'本项目有可用术语':'当前关键词无覆盖'}}；外部模型：{{data.external_processing_allowed?'已允许':'未允许'}}。</p><button :disabled="busy||dirty" @click="setExternal(!data.external_processing_allowed)">{{data.external_processing_allowed?'撤回外部处理许可':'允许外部模型处理本项目已保存的研究内容'}}</button></div>
     <p v-if="suggestions" role="status">建议状态：{{({ready:'可选建议已准备',UNCONFIGURED:'模型未配置，可人工填写',DENIED:'项目未允许外部处理，可人工填写',failed:'模型调用失败，可人工填写或明确重试',pending:'相同请求处理中',stale:'项目已变化，建议已作废',QUOTA_EXHAUSTED:'调用额度已用完'})[suggestions.status]||suggestions.status}}</p>
     <button v-if="!readonly" :disabled="busy||dirty" @click="recommend(false)">根据已保存范围生成候选词</button>
@@ -44,9 +83,16 @@ function changeKeywords(event){data.value.scope.core_keywords=event.target.value
     <p role="status">{{busy?'正在与服务器同步…':dirty?'有未保存的编辑':saved?'已从服务器恢复／保存':'尚未保存'}}</p>
     <template v-if="data&&details">
       <fieldset :disabled="busy||readonly" class="scope-fields">
+        <article v-if="bulkTerms.length" class="card">
+          <h3>可选扩展词</h3>
+          <label v-for="item in bulkTerms" :key="item.id"><input type="checkbox" v-model="checked" :value="item.id">
+            {{item.term}} · {{relationLabels[item.relation]}} · {{item.parent_keyword}} · {{item.source==='graph'?'图谱':item.source==='model'?'模型':'人工'}}</label>
+          <button :disabled="!selectedTerms.length" @click="command('save',{bulk_ids:selectedTerms.map(item=>item.id)})">确认所选 {{selectedTerms.length}} 个词</button>
+        </article>
         <article class="card"><h3>原始关键词</h3><p>修改关键词后先保存草稿；既有决定保留并标为待复核。</p><textarea :value="data.scope.core_keywords.join('，')" @change="changeKeywords" /></article>
         <template v-if="details.schema_version===2">
           <article class="card" v-for="field in fields" :key="field"><h3>{{labels[field]}}</h3>
+            <ul v-if="facetReferences(field).length"><li v-for="(row,index) in facetReferences(field)" :key="index">分面参考：{{row.label}}（{{row.source.source==='user'?'人工定义':row.source.source==='graph'?'图谱':'领域模板'}}）</li></ul>
             <p v-if="field==='mechanism'">以下均为机制假设，不能视为已证实事实。</p>
             <label>回答状态<select v-model="details.research_fields[field].status" @change="statusChanged(field)"><option value="unanswered">待回答</option><option value="answered">已回答</option><option value="not_applicable">不适用</option><option value="exploratory">暂未确定，探索中</option></select></label>
             <template v-if="suggestions?.status==='ready'"><p>{{suggestions.result.fields[field].question}}</p><label v-for="option in suggestions.result.fields[field].options" :key="option.id"><input type="checkbox" :checked="details.research_fields[field].selected.includes(option.id)" @change="selectOption(field,option,$event.target.checked)">{{option.text}}<small>理由：{{option.reason}} · 来源：本项目模型建议</small></label></template>
@@ -70,6 +116,8 @@ function changeKeywords(event){data.value.scope.core_keywords=event.target.value
       <FeedbackPanel v-if="data.scope.status==='confirmed'" :project="project" :scope-id="data.scope.id" @saved="emit('saved',$event);load(false)" />
       <article class="card"><h3>服务器版本历史</h3><details v-for="version in data.history" :key="version.id"><summary>V{{version.version}} · {{version.status==='confirmed'?'已确认':'草稿'}} {{version.confirmed_at||''}}</summary><dl><div v-for="(value,key) in version.details.answers" :key="key"><dt>{{labels[key]}}</dt><dd>{{value}}</dd></div></dl><p>候选决定：{{version.details.candidates}}</p><p>核查：{{version.details.semantic_review}}</p></details></article>
     </template>
+    </details>
+    <p v-if="error" role="alert">{{error.message}}</p>
   </div>
 </template>
 <style scoped>.scope-fields{border:0;padding:0;margin:0;display:grid;gap:16px;min-width:0}.scope-candidate{display:grid;gap:8px;border-bottom:1px solid #ddd;padding:12px 0}select{max-width:100%;padding:8px}dd{overflow-wrap:anywhere}button{white-space:normal}</style>
