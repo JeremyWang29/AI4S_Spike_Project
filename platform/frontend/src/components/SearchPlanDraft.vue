@@ -1,11 +1,10 @@
 <script setup>
-import {watch,onBeforeUnmount,ref} from 'vue'
+import {watch,onBeforeUnmount,ref,nextTick} from 'vue'
 import {searchPlanController} from '../searchPlanController.js'
 import {api} from '../api.js'
-const props=defineProps({project:{type:Object,required:true}})
+const props=defineProps({project:{type:Object,required:true},needsSave:Boolean,canPrepare:Boolean,scopeBusy:Boolean,prepare:Function})
 const {plans,inputs,error,busy,title,load,create,reset,dispose}=searchPlanController({api,project:()=>props.project})
 const facets={entity:'研究对象',disease:'疾病',mechanism:'机制',intervention:'干预方式',outcome:'研究结果',unresolved:'待确认'}
-const origins={user_term:'你填写的词',accepted_term:'已选用的词',vocabulary_suggestion:'模板建议'}
 const relations={original:'原词',synonym:'同义词',broader:'范围更广',narrower:'范围更窄',related:'相关词'}
 const purposes={
   '概念定位，待确认任务组合':'单独查这一组词',
@@ -47,6 +46,34 @@ function reviewText(item){
   return prompts[item.code]||item.message.replace('核心分面','主要检索角度').replace('请明确本轮边界','请确认这次要研究什么').replace('请核对检索边界','请核对检索范围')
 }
 const answers=ref({})
+const preparing=ref(false)
+async function generate(){
+  if(preparing.value||busy.value||props.scopeBusy)return
+  if(!props.needsSave)return create()
+  preparing.value=true
+  try{
+    if(!await props.prepare())return
+    await nextTick()
+    await load()
+    if(!props.needsSave&&inputs.value)await create()
+  }finally{preparing.value=false}
+}
+
+function termGroups(block){
+  const groups=new Map()
+  for(const ref of block.term_refs){
+    const key=ref.subclass||'general'
+    if(!groups.has(key))groups.set(key,new Map())
+    const terms=groups.get(key)
+    const normalized=ref.term.trim().toLowerCase()
+    if(!terms.has(normalized))terms.set(normalized,{term:ref.term,sources:new Set()})
+    const source=ref.origin==='vocabulary_suggestion'?'模板建议':sourceLabel(ref.source)
+    const relation=key==='general'?relations[ref.relation]:null
+    terms.get(normalized).sources.add([source,relation].filter(Boolean).join(' · '))
+  }
+  return groups
+}
+const groupLabels={resistance:'放疗抵抗',sensitivity:'放疗敏感性',general:'其他表达'}
 async function reply(plan,task,q){
   if(busy.value||!answers.value[q.id]?.trim())return
   busy.value=true
@@ -65,19 +92,33 @@ onBeforeUnmount(dispose)
     <h3>检索方案草稿</h3>
     <p>系统会把研究问题拆成几组检索词，建议如何组合。请核对词组和检索任务。保存草稿后，系统不会自动检索。</p>
     <p v-if="error" role="alert">{{error.message}} {{error.recovery}}</p>
-    <label v-if="inputs&&!inputs.confirmation_id">研究题目（可选；默认使用项目名称）<textarea rows="2" v-model="title" maxlength="2000" :placeholder="project.name" /></label>
-    <div class="actions"><button @click="load" :disabled="busy">重新读取草稿</button><button class="primary" @click="create" :disabled="busy||!inputs||project.role==='reviewer'">{{busy?'读取／保存中…':'生成并保存草稿'}}</button></div>
-    <p v-if="!plans.length&&!busy&&inputs">点击“生成并保存草稿”查看建议的检索词组。</p>
+    <p v-if="needsSave" role="status">当前草稿基于上次保存的内容。生成新草稿前将保存修改，并按需确认研究对象和问题。</p>
+    <p v-if="needsSave&&!canPrepare">请先核对研究对象、问题和检索角度，处理上方提示后再生成草稿。</p>
+    <label v-if="inputs&&!inputs.confirmation_id&&!needsSave">研究题目（可选；默认使用项目名称）<textarea rows="2" v-model="title" maxlength="2000" :placeholder="project.name" /></label>
+    <div class="actions">
+      <button @click="load" :disabled="busy||preparing||scopeBusy">重新读取草稿</button>
+      <button class="primary" @click="generate" :disabled="busy||preparing||scopeBusy||project.role==='reviewer'||(needsSave?!canPrepare:!inputs)">
+        {{busy||preparing?'读取／保存中…':needsSave?'保存修改并生成草稿':'生成并保存草稿'}}
+      </button>
+    </div>
+    <p v-if="!plans.length&&!busy&&inputs&&!needsSave&&project.role!=='reviewer'">点击“生成并保存草稿”查看建议的检索词组。</p>
     <article v-for="plan in plans" :key="plan.id">
-      <h4>草稿 V{{plan.version}} · {{plan.applicability==='current'?'与当前研究范围一致':'研究内容已变，请重新核对'}}</h4>
+      <h4>草稿 V{{plan.version}} · {{plan.applicability!=='current'?'研究内容已变，请重新核对':needsSave?'基于上次保存的内容':'与当前研究范围一致'}}</h4>
       <p v-if="plan.input_snapshot.scope.confirmation">对象与问题 V{{plan.input_snapshot.scope.confirmation.version}} · 研究对象 {{plan.input_snapshot.scope.content.core_object}} · 检索词仍需确认</p>
       <p class="meta">研究范围 V{{plan.scope_version}} · <span v-if="plan.concept_version">检索词表 V{{plan.concept_version}} · </span>{{plan.template_id==='life_science'?'生命科学模板':'研究模板'}} V{{plan.template_version}}</p>
       <p>研究题目：{{plan.input_snapshot.research_title}}（{{sourceLabel(plan.input_snapshot.title_source)}}）</p>
       <p>展开词组查看来源和建议用词。同一组中匹配任意一个词即可。</p>
       <div class="blocks">
       <details v-for="block in plan.blocks" :key="block.block_key"><summary>{{block.block_key}} · {{block.label}}（{{facets[block.facet_type]||'待确认'}}）</summary>
-        <ul><li v-for="(span,index) in block.source_spans" :key="index">{{sourceLabel(span.source)}}：「{{span.fragment}}」</li></ul>
-        <ul><li v-for="(term,index) in block.term_refs" :key="index">{{term.term}} · {{origins[term.origin]||'来源待核对'}} · {{relations[term.relation]||'关系待核对'}} <span v-if="term.subclass">· {{term.subclass==='resistance'?'放疗抵抗':'放疗敏感性'}}</span></li></ul>
+        <p v-if="block.term_refs.some(term=>term.subclass)">放疗抵抗和放疗敏感性是不同的研究结局。请核对本次需要检索哪一种。</p>
+        <div v-for="[key,terms] in termGroups(block)" :key="key">
+          <h4 v-if="key!=='general'||block.term_refs.some(term=>term.subclass)">{{groupLabels[key]||key}}</h4>
+          <ul><li v-for="term in terms.values()" :key="term.term">{{term.term}}</li></ul>
+          <details class="sources">
+            <summary>查看词语来源</summary>
+            <ul><li v-for="term in terms.values()" :key="term.term">{{term.term}} · {{[...term.sources].join('、')}}</li></ul>
+          </details>
+        </div>
         <p v-if="block.relation_hypotheses.length">研究内容中提到的关系：{{block.relation_hypotheses.map(h=>h.marker).join('、')}}。请查阅证据，确认这种关系是否成立。</p>
       </details>
       </div>
@@ -89,7 +130,7 @@ onBeforeUnmount(dispose)
           <h4>{{task.task_key}} · {{plan.task_reviews[task.task_key].blocked?'请核对以下问题':'已记录回答'}}</h4>
           <div class="question" v-for="q in plan.task_reviews[task.task_key].questions" :key="q.id">
             <p>{{reviewText(q)}}</p><p v-if="q.answer">{{q.answer}}</p>
-            <template v-else-if="project.role!=='reviewer'&&plan.applicability==='current'">
+            <template v-else-if="project.role!=='reviewer'&&plan.applicability==='current'&&!needsSave">
               <label>你的回答<textarea rows="3" v-model="answers[q.id]" maxlength="2000" /></label>
               <button :disabled="busy||!answers[q.id]?.trim()" @click="reply(plan,task,q)">保存回答</button>
             </template>
@@ -114,6 +155,8 @@ article .meta {font-size:13px}
 .blocks {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,240px),1fr));gap:8px;align-items:start;margin:12px 0}
 .blocks details {background:#f5f8f6;border-radius:8px;padding:10px 12px;font-size:14px;min-width:0}
 .blocks details[open] {grid-column:1/-1}
+.blocks .sources {padding:0;font-size:13px;color:#526961}
+.sources summary {font-weight:500}
 ul {padding-left:20px;margin:6px 0;line-height:1.6;font-size:14px}
 .tasks {list-style:none;padding:0}
 .tasks li {display:grid;grid-template-columns:1fr 1fr;align-items:start;gap:6px 12px;padding:9px 0;border-bottom:1px solid var(--line)}

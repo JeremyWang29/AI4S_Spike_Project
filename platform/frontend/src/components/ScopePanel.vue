@@ -8,22 +8,54 @@ const props=defineProps({project:{type:Object,required:true},drafts:{type:Object
 const emit=defineEmits(['saved'])
 const controller=scopeController({api,project:()=>props.project,emit,drafts:props.drafts})
 const {data,details,busy,error,dirty,saved,changed,load,command,suggestions,recommend,setExternal,selectOption}=controller
-onBeforeUnmount(controller.dispose)
 const labels={object:'研究对象',mechanism:'核心机制',method:'方法／干预',outcome:'主要结局',context:'场景／人群',years:'年份（2020—2026）',languages:'语言',types:'文献类型',include:'纳入标准',exclude:'排除标准',resources:'资源条件'}
 const readonly=computed(()=>props.project.role==='reviewer'||data.value?.scope?.status==='confirmed')
 const core=ref(''),question=ref(''),checked=ref([])
 const confirmation=computed(()=>data.value?.draft_confirmation)
+const originalInputs=ref(null)
+const mainEdited=computed(()=>!!originalInputs.value &&
+  (core.value!==originalInputs.value.core_object||question.value!==originalInputs.value.main_question))
+const needsSave=computed(()=>dirty.value||mainEdited.value)
+const canPrepare=computed(()=>!readonly.value&&core.value.trim()&&question.value.trim()&&
+  error.value?.code!=='REVISION_CONFLICT'&&
+  data.value?.facet_context?.applicability!=='needs_revalidation')
+function preparePlan(){
+  if(!canPrepare.value)return false
+  return controller.preparePlan({core_object:core.value,main_question:question.value})
+}
+onBeforeUnmount(()=>{
+  controller.dispose()
+  if(mainEdited.value){
+    const draft=props.drafts[props.project.id]??={}
+    draft.main={core_object:core.value,main_question:question.value}
+  }
+})
 watch(data, value=>{
   if(!value?.scope)return
+  const keepEdits=mainEdited.value&&value.scope.status==='draft'
+  const pending={core_object:core.value,main_question:question.value}
   core.value=value.draft_confirmation?.core_object || value.scope.details.answers?.object ||
     value.facet_context?.items.find(item=>item.is_core_object)?.label || ''
   question.value=value.draft_confirmation?.main_question || props.project.name
+  originalInputs.value={core_object:core.value,main_question:question.value}
+  if(keepEdits){
+    core.value=pending.core_object
+    question.value=pending.main_question
+  }
   checked.value=[]
 })
 const bulkTerms=computed(()=>details.value?.candidates.filter(item=>item.decision==='pending' &&
   ['synonym','related'].includes(item.relation)&&!item.conflict&&!item.review_required&&!item.variant_selected)??[])
 const selectedTerms=computed(()=>bulkTerms.value.filter(item=>checked.value.includes(item.id)))
-watch(()=>props.project.id,async()=>{await load(true)},{immediate:true})
+watch(()=>props.project.id,async id=>{
+  const main=props.drafts[id]?.main
+  await load(true)
+  if(main&&props.project.id===id&&data.value){
+    core.value=main.core_object
+    question.value=main.main_question
+    delete props.drafts[id].main
+  }
+},{immediate:true})
 watch(()=>props.project.revision,controller.syncRevision)
 watch(()=>props.facetRefresh,async()=>{
   if(!dirty.value&&!busy.value) await load(false)
@@ -68,7 +100,7 @@ function changeKeywords(event){data.value.scope.core_keywords=event.target.value
   <div class="panel-stack scope-workspace">
     <article class="card entry-card" v-if="data?.scope?.status==='draft'">
       <h3>先确定研究对象和问题</h3>
-      <p v-if="confirmation" role="status">对象与问题 V{{confirmation.version}} · {{confirmation.applicability==='current'?'已确认':'请重新确认'}} </p>
+      <p v-if="confirmation" role="status">对象与问题 V{{confirmation.version}} · {{needsSave?'有未保存的修改':confirmation.applicability==='current'?'已确认':'请重新确认'}} </p>
       <p v-if="confirmation?.changes.length">变化项：{{[...new Set(confirmation.changes.map(key=>changeLabels[key]||'项目内容'))].join('、')}}。上次确认：{{confirmation.core_object}} · {{confirmation.main_question}}</p>
       <fieldset class="entry-grid main-question" :disabled="busy||project.role==='reviewer'">
         <label>核心研究对象<input v-model="core" maxlength="240" placeholder="例如：食管鳞癌"></label>
@@ -77,10 +109,12 @@ function changeKeywords(event){data.value.scope.core_keywords=event.target.value
         <button class="primary" :disabled="!core.trim()||!question.trim()||dirty||data.facet_context?.applicability==='needs_revalidation'"
           @click="command('confirm_draft',{core_object:core,main_question:question})">确认研究对象和问题</button>
       </fieldset>
-      <p v-if="dirty">请先保存详细设置中的修改。</p>
+      <p v-if="dirty">请先保存详细设置中的修改，或在下方选择“保存修改并生成草稿”。</p>
     </article>
+    <slot name="plan" :needs-save="needsSave" :can-prepare="!!canPrepare" :busy="busy||!data" :prepare="preparePlan"/>
+    <p v-if="error" role="alert">{{error.message}} {{error.recovery}}</p>
     <details :open="readonly||dirty||!!error">
-    <summary>{{readonly?'查看研究范围、检索词和导入记录':'详细设置 · 回答五个问题、选择检索词、确认范围'}}</summary>
+    <summary>{{readonly?'查看研究范围和检索词':'详细设置 · 回答五个问题、选择检索词、确认范围'}}</summary>
     <p v-if="!readonly" class="callout">保存回答后，可以请系统推荐检索词。遇到一词多义或不同来源说法不一致时，请逐条核对。</p>
     <p v-if="data?.facet_context">检索角度 V{{data.facet_context.ref.version}} · {{data.facet_context.applicability==='current'?'已保存，可在回答问题时参考':'建议有变化，请先检查检索角度'}}</p>
     <div v-if="data?.scope?.status==='draft'&&project.role!=='reviewer'"><p>知识图谱：{{data.providers.knowledge_graph==='AVAILABLE'?'有可参考的词':'没有找到相关词'}}；外部 AI：{{data.external_processing_allowed?'已允许':'未允许'}}。</p><button :disabled="busy||dirty" @click="setExternal(!data.external_processing_allowed)">{{data.external_processing_allowed?'撤回外部 AI 使用许可':'允许将已保存的研究内容发送给外部 AI'}}</button></div>
@@ -89,7 +123,7 @@ function changeKeywords(event){data.value.scope.core_keywords=event.target.value
     <button v-if="!readonly&&suggestions" :disabled="busy||dirty" @click="recommend(true)">重新生成建议（可能消耗 AI 额度）</button>
     <button v-if="!readonly&&suggestions?.status==='pending'" :disabled="busy" @click="recommend()">查看生成进度（不消耗额度）</button>
     <div v-if="error" class="form-error" role="alert"><b>{{error.message}}</b><span>{{error.recovery}}</span><p v-if="error.code==='REVISION_CONFLICT'">你的修改还在。请先复制需要保留的内容，再载入最新版本并重新填写。</p><button v-if="dirty" :disabled="busy" @click="load(false)">载入已保存版本（会覆盖未保存的修改）</button><button v-else :disabled="busy" @click="load(false)">重新读取研究范围</button></div>
-    <p role="status">{{busy?'正在同步…':dirty?'你有未保存的修改':saved?'已保存':'尚未保存'}}</p>
+    <p role="status">{{busy?'正在同步…':needsSave?'你有未保存的修改':saved?'已保存':'尚未保存'}}</p>
     <template v-if="data&&details">
       <fieldset :disabled="busy||readonly" class="scope-fields">
         <article v-if="bulkTerms.length" class="card entry-card bulk">
@@ -191,11 +225,14 @@ function changeKeywords(event){data.value.scope.core_keywords=event.target.value
         </article>
       </fieldset>
       <div class="sticky-actions"><span>范围 V{{data.scope.version}} · {{data.scope.status==='confirmed'?'已确认，修改请新建草稿':'草稿'}}</span><template v-if="project.role!=='reviewer'"><button v-if="data.scope.status==='confirmed'" :disabled="busy" @click="command('edit')">新建草稿并修改</button><template v-else><button :disabled="busy" @click="command('save')">保存草稿</button><button class="primary" :disabled="busy" @click="command('confirm')">确认研究范围</button></template></template></div>
-      <FeedbackPanel v-if="data.scope.status==='confirmed'" :project="project" :scope-id="data.scope.id" @saved="emit('saved',$event);load(false)" />
     </template>
     </details>
 
     <slot />
+    <details v-if="data?.scope?.status==='confirmed'" class="card">
+      <summary>已有检索结果？导入记录并调整筛选条件</summary>
+      <FeedbackPanel :key="data.scope.id" :project="project" :scope-id="data.scope.id" @saved="emit('saved',$event);load(false)" />
+    </details>
     <details v-if="data?.history?.length" class="history">
       <summary>服务器版本历史（{{data.history.length}}）</summary>
       <details v-for="version in data.history" :key="version.id">

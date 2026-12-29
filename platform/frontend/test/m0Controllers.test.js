@@ -10,6 +10,47 @@ test('failed production scope save retains edit and reuses receipt key',async()=
  assert.equal(c.busy.value,false);assert.equal(c.saved.value,false);assert.equal(c.details.value.answers.object,'local');assert.equal(events.length,1)
  fail=false;await c.command('save');assert.equal(keys[0],keys[1]);assert.equal(c.saved.value,true)
 })
+test('preparing a plan saves edited answers before confirming the new scope',async()=>{
+ const actions=[]
+ const confirmation={core_object:'食管鳞癌',main_question:'铁死亡与放疗抵抗'}
+ const api={
+   scope:async()=>result(1),
+   scopeCommand:async(id,body)=>{
+     actions.push([body.action,body.expected_revision])
+     const next=result(body.expected_revision+1)
+     if(body.action==='save')next.scope.details=body.details
+     else next.draft_confirmation={...confirmation,applicability:'current'}
+     return next
+   }
+ }
+ const c=scopeController({api,project:()=>({id:'a'}),emit:()=>{}})
+ await c.load()
+ c.details.value.answers.object=confirmation.core_object
+ c.changed()
+ assert.equal(await c.preparePlan(confirmation),true)
+ assert.deepEqual(actions,[['save',1],['confirm_draft',2]])
+ assert.equal(await c.preparePlan(confirmation),true)
+ assert.equal(actions.length,2)
+})
+test('a failed save or confirmation prevents plan generation',async()=>{
+ for(const failure of ['save','confirm_draft']){
+   const actions=[]
+   const api={
+     scope:async()=>result(1),
+     scopeCommand:async(id,body)=>{
+       actions.push(body.action)
+       if(body.action===failure)throw Error('network')
+       return result(2)
+     }
+   }
+   const c=scopeController({api,project:()=>({id:'a'}),emit:()=>{}})
+   await c.load()
+   c.changed()
+   assert.equal(await c.preparePlan({core_object:'食管鳞癌',main_question:'铁死亡与放疗抵抗'}),false)
+   assert.deepEqual(actions,failure==='save'?['save']:['save','confirm_draft'])
+   assert.equal(c.error.value.message,'network')
+ }
+})
 test('scope draft survives disposal and detects server revision changes',async()=>{
  const drafts={},api={scope:async()=>result(1)},project=()=>({id:'a'})
  const c=scopeController({api,project,drafts,emit:()=>{}});await c.load();c.details.value.answers.object='unsaved';c.changed();c.dispose()

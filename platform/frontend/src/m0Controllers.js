@@ -15,7 +15,7 @@ export function scopeController({api,project,emit,drafts={}}){
     try{
       const result=await api.scope(id);if(!current(ticket))return
       const draft=restore&&drafts[id]
-      if(draft){data.value=clone(draft.data);details.value=clone(draft.details);attempt=draft.attempt;changed();if(result.project_revision!==data.value.project_revision)error.value={code:'REVISION_CONFLICT',message:'服务器版本已变化；本地未保存内容已保留',recovery:'请核对修改后再保存。'}}
+      if(draft?.data){data.value=clone(draft.data);details.value=clone(draft.details);attempt=draft.attempt;changed();if(result.project_revision!==data.value.project_revision)error.value={code:'REVISION_CONFLICT',message:'服务器版本已变化；本地未保存内容已保留',recovery:'请核对修改后再保存。'}}
       else apply(result)
     }catch(e){if(current(ticket))error.value=e}finally{if(current(ticket))busy.value=false}
   }
@@ -31,8 +31,21 @@ export function scopeController({api,project,emit,drafts={}}){
       if(action!=='edit'&&data.value.facet_context)input.facet_decision_ref=clone(data.value.facet_context.ref)
       attempt=creationAttempt(attempt,input)
       const result=await api.scopeCommand(id,input,attempt.key)
-      if(current(ticket))apply(result)
+      if(current(ticket)){
+        apply(result)
+        return result
+      }
     }catch(e){if(current(ticket)){error.value=e;saved.value=false}}finally{if(current(ticket))busy.value=false}
+  }
+  async function preparePlan(confirmation){
+    if(busy.value||!data.value||!active)return false
+    const scope=dirty.value?await command('save'):data.value
+    if(!scope||!active||dirty.value)return false
+    const previous=scope.draft_confirmation
+    if(previous?.applicability==='current'&&previous.core_object===confirmation.core_object&&
+       previous.main_question===confirmation.main_question)return true
+    const result=await command('confirm_draft',confirmation)
+    return result?.draft_confirmation?.applicability==='current'
   }
   async function recommend(regenerate=false){
     if(busy.value||!data.value||!api.suggestions||dirty.value||data.value.scope?.status!=='draft'){
@@ -99,7 +112,7 @@ export function scopeController({api,project,emit,drafts={}}){
   }
   function syncRevision(revision){if(data.value&&!busy.value&&!error.value&&revision>data.value.project_revision&&!dirty.value)data.value.project_revision=revision}
   function dispose(){remember();active=false;gate.begin(null)}
-  return {data,details,busy,error,dirty,saved,suggestions,changed,load,command,recommend,setExternal,selectOption,syncRevision,dispose}
+  return {data,details,busy,error,dirty,saved,suggestions,changed,load,command,preparePlan,recommend,setExternal,selectOption,syncRevision,dispose}
 }
 
 export function feedbackController({api,project,emit}){

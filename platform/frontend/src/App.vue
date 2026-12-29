@@ -13,7 +13,7 @@ import SearchPlanDraft from './components/SearchPlanDraft.vue'
 import AccountPanel from './components/AccountPanel.vue'
 
 const session=ref({authenticated:false,username:null}),projects=ref([]),selected=ref(null),preview=ref(null),pendingCreate=ref(null)
-const booting=ref(true),busy=ref(false),error=ref(null),showCreate=ref(false),moduleArea=ref('overview'),demoMode=ref(false)
+const booting=ref(true),busy=ref(false),error=ref(null),showCreate=ref(false),demoMode=ref(false)
 const showAccount=ref(false),scopeDrafts=ref({})
 const facetRefresh=ref(0)
 const scopeGroups=[
@@ -27,6 +27,7 @@ const gate=computed(()=>preview.value?evaluateGate(preview.value.evaluation):{va
 const scopeComplete=computed(()=>preview.value&&scopeReady(preview.value.scope,preview.value.suggestions))
 const activeStep=computed(()=>preview.value?.activeStep||0)
 const currentStep=computed(()=>workflowSteps[activeStep.value])
+const moduleSteps={overview:0,retrieval:2,gold:5,navigation:7}
 const operationBlocked=computed(()=>workflowSteps.slice(0,activeStep.value).some(step=>preview.value?.stepStates?.[step.id]!=='complete'))
 const executionReady=computed(()=>explorationReady(preview.value?.execution))
 const corpusReady=computed(()=>snapshotReady(preview.value))
@@ -36,7 +37,7 @@ const sideBlockers=computed(()=>{
   if(operationBlocked.value) return [{code:'PREDECESSOR_REQUIRED',message:'还不能操作这一步',recovery:'请从上方第一个未完成的步骤继续。'}]
   if(currentStep.value.id==='evaluation') return gate.value.blockers.map((message,index)=>({code:`EVAL_${index+1}`,message,recovery:'请按提示修改，结果会自动更新。'}))
   if(currentStep.value.id==='scope'&&selected.value?.demo&&!preview.value.scope.confirmed) return [{code:'DEMO_SCOPE_REQUIRED',message:'请填写研究范围并选择检索词',recovery:'核对筛选条件后，点击“确认范围”。'}]
-  if(currentStep.value.id==='scope'&&!selected.value?.demo&&preview.value.scope.confirmed) return [{code:'SCOPE_READY',message:'研究范围已确认',recovery:'可导入检索结果，或在下方查看和生成检索草稿。'}]
+  if(currentStep.value.id==='scope'&&!selected.value?.demo&&preview.value.scope.confirmed) return [{code:'SCOPE_READY',message:'研究范围已确认',recovery:'请先核对检索草稿。已有结果时，可在页面下方导入记录。'}]
   if(currentStep.value.id==='scope'&&!preview.value.scope.confirmed&&draftConfirmed.value) return [{code:'DRAFT_READY',message:'可以生成检索草稿',recovery:'要导入真实记录，请先在详细设置里确认研究范围。'}]
   if(currentStep.value.id==='scope'&&!preview.value.scope.confirmed) return [{code:'SCOPE_CONFIRMATION_REQUIRED',message:'先确认研究对象和这次想回答的问题',recovery:'要导入真实文献，请在详细设置里确认研究范围。'}]
   if(currentStep.value.id==='platforms'&&!preview.value.selectedPlatforms.length) return [{code:'PLATFORM_REQUIRED',message:'尚未选择检索平台',recovery:'选择平台后，请核对检索式。'}]
@@ -47,7 +48,7 @@ const sideBlockers=computed(()=>{
 
 onMounted(async()=>{try{session.value=await api.session();if(session.value.authenticated)await refreshProjects()}catch(e){error.value=e}finally{booting.value=false}})
 watch(preview,value=>{if(value&&selected.value?.demo)savePreview(value)},{deep:true})
-function scopeSaved(result){if(!selected.value||selected.value.demo||result.project_id!==selected.value.id)return;draftConfirmed.value=result.draft_confirmation?.applicability==='current';selected.value.revision=result.project_revision;selected.value.scope_version=result.scope.version;selected.value.scope_status=result.scope.status;selected.value.direction=result.scope.direction;projects.value=projects.value.map(project=>project.id===selected.value.id?{...selected.value}:project);preview.value.scope.confirmed=result.scope.status==='confirmed';preview.value.stepStates.scope=result.scope.status==='confirmed'?'complete':'current'}
+function scopeSaved(result){if(!selected.value||selected.value.demo||result.project_id!==selected.value.id)return;draftConfirmed.value=result.draft_confirmation?.applicability==='current';selected.value.revision=result.project_revision;selected.value.scope_version=result.scope.version;selected.value.scope_status=result.scope.status;selected.value.direction=result.scope.direction;selected.value.core_keywords=result.scope.core_keywords||selected.value.core_keywords;projects.value=projects.value.map(project=>project.id===selected.value.id?{...selected.value}:project);preview.value.scope.confirmed=result.scope.status==='confirmed';preview.value.stepStates.scope=result.scope.status==='confirmed'?'complete':'current'}
 function revisionUpdated(result){if(selected.value&&result.project_id===selected.value.id){selected.value.revision=result.project_revision;projects.value=projects.value.map(project=>project.id===selected.value.id?{...selected.value}:project)}}
 
 async function login(values){busy.value=true;error.value=null;try{session.value=await api.login(values.username,values.password);await refreshProjects()}catch(e){error.value=e}finally{busy.value=false}}
@@ -89,7 +90,13 @@ const percent=value=>{
     <aside class="sidebar">
       <div class="brand"><b>AI4S</b><span>研究决策平台</span></div>
       <section class="project-switcher"><span class="overline light">我的项目</span><button v-for="project in projects" :key="project.id" :class="['project-option',{active:selected?.id===project.id}]" @click="selectProject(project)"><b>{{project.name}}</b><small>{{project.demo?'示例项目':'真实项目 · V'+project.revision}}</small></button><button v-if="session.authenticated" class="new-project" @click="showCreate=true">＋ 新建项目</button></section>
-      <nav class="module-nav" aria-label="平台模块"><button v-for="area in stages" :key="area[0]" :class="{active:moduleArea===area[0]}" @click="moduleArea=area[0]">{{area[1]}}</button></nav>
+      <nav class="module-nav" aria-label="平台模块">
+        <button v-for="[id,label] in stages" :key="id" :class="{active:activeStep===moduleSteps[id]}"
+          :disabled="!preview||moduleSteps[id]===undefined" @click="chooseStep(moduleSteps[id])">
+          {{label}}<small v-if="moduleSteps[id]===undefined"> · 暂未开放</small>
+          <small v-else-if="moduleSteps[id]>=2"> · 仅供演示</small>
+        </button>
+      </nav>
       <div class="account"><b>{{session.username}}</b><small>{{demoMode?'示例访客':'已登录'}}</small><button v-if="session.authenticated" @click="showAccount=!showAccount">账号、成员与任务</button><button v-if="session.authenticated" @click="logout">退出登录</button><button v-else @click="demoMode=false;selected=null;preview=null">退出示例</button></div>
     </aside>
 
@@ -112,8 +119,12 @@ const percent=value=>{
 
           <div v-else-if="currentStep.id==='scope'&&!selected.demo" class="panel-stack">
             <ScopePanel :key="selected.id" :project="selected" :facet-refresh="facetRefresh" :drafts="scopeDrafts" @saved="scopeSaved">
+              <template #plan="{needsSave,canPrepare,busy,prepare}">
+                <SearchPlanDraft :key="'plan-'+selected.id+'-'+facetRefresh" :project="selected"
+                  :needs-save="needsSave" :can-prepare="canPrepare" :scope-busy="busy" :prepare="prepare"/>
+              </template>
               <FacetDecisionPanel :key="'facets-'+selected.id" :project="selected" @confirmed="facetRefresh++"/>
-              <SearchPlanDraft :key="'plan-'+selected.id+'-'+facetRefresh" :project="selected"/>
+
             </ScopePanel>
           </div>
           <div v-else-if="currentStep.id==='scope'" class="panel-stack">
@@ -123,7 +134,10 @@ const percent=value=>{
 
           <div v-else-if="currentStep.id==='platforms'" class="panel-stack">
             <article class="card"><div class="card-title"><div><h3>选择要检索的平台（可多选）</h3></div><span class="count-badge">21个平台</span></div><details v-for="(items,group) in groupedPlatforms" :key="group" :open="['中文文献','医学/生物','专利'].includes(group)"><summary>{{group}} <small>{{items.length}}</small></summary><div class="platform-grid"><label v-for="item in items" :key="item.id" :class="['platform-option',{selected:preview.selectedPlatforms.includes(item.id)}]"><input type="checkbox" :checked="preview.selectedPlatforms.includes(item.id)" @change="togglePlatform(item.id)"><span><b>{{item.name}}</b><small>{{item.ruleState}}</small></span><i>{{item.full?'完整示例':'目录'}}</i></label></div></details></article>
-            <article v-for="id in preview.selectedPlatforms" :key="id" class="card query-card"><div class="card-title"><div><span class="overline">{{platformById(id).name}}</span><h3>{{platformById(id).full?'平台检索式示例':'检索思路示例'}}</h3></div><PreviewBadge :label="platformById(id).full?'示例规则 · 执行前核对':'请先核对平台规则，暂不能直接使用'"/></div><div class="target-meta"><span>数据库：{{id==='wos'?'Core Collection':'待选择'}}</span><span>入口：高级检索</span><span>不同平台的结果合并后去重</span><span>示例规则 V1</span></div><textarea v-model="preview.queries[id]" rows="3" @input="queryChanged"></textarea><div class="six-checks"><span v-for="label in ['平台规则','检索式格式','符合研究问题','实际检索','结果完整','检索效果']" :key="label" :class="platformById(id).full&&label!=='实际检索'?'pass':'pending'">{{label}}</span></div><button class="text-button" @click="copyQuery(preview.queries[id])">复制检索式</button></article>
+            <article v-for="id in preview.selectedPlatforms" :key="id" class="card query-card"><div class="card-title"><div><span class="overline">{{platformById(id).name}}</span><h3>{{platformById(id).full?'平台检索式示例':'检索思路示例'}}</h3></div><PreviewBadge :label="platformById(id).full?'示例规则 · 执行前核对':'请先核对平台规则，暂不能直接使用'"/></div><div class="target-meta"><span>数据库：{{id==='wos'?'Core Collection':'待选择'}}</span><span>入口：高级检索</span><span>不同平台的结果合并后去重</span><span>示例规则 V1</span></div><p v-if="preview.queries[id]===generateQuery(id,selected.core_keywords)">示例仅使用{{platformById(id).full?'前两个':''}}原始关键词。系统未加入检索草稿中的其他词组、同义词、日期、语言和文献类型等条件。</p>
+              <p v-else>你已修改示例，请核对词组和筛选条件。</p>
+              <p>初始示例用词：{{(platformById(id).full?selected.core_keywords.slice(0,2):selected.core_keywords).join('、')}}<span v-if="platformById(id).full&&selected.core_keywords.length<2">（缺少第二个词，示例使用“应用场景”占位）</span></p>
+              <textarea v-model="preview.queries[id]" rows="3" @input="queryChanged"></textarea><button class="text-button" @click="copyQuery(preview.queries[id])">复制示例</button></article>
             <div class="sticky-actions"><span v-if="!preview.selectedPlatforms.length">至少选择一个平台。</span><span v-else-if="preview.queryDirty">检索式已修改，请重新检查并检索。已保留 {{preview.history.length}} 条历史记录。</span><span v-else>已选择 {{preview.selectedPlatforms.length}} 个平台。</span><button class="primary" :disabled="!preview.selectedPlatforms.length" @click="confirmPlatforms">确认所选平台 →</button></div>
           </div>
 
