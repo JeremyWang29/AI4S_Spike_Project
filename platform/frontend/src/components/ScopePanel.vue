@@ -28,6 +28,9 @@ watch(()=>props.project.revision,controller.syncRevision)
 watch(()=>props.facetRefresh,async()=>{
   if(!dirty.value&&!busy.value) await load(false)
 })
+function editable(item){
+  return item.source==='manual' && !data.value.scope.details.candidates.some(old=>old.id===item.id)
+}
 function addCandidate(){details.value.candidates.push({id:crypto.randomUUID(),term:'',source:'manual',decision:'pending',replacement:'',relation:'related',parent_keyword:data.value.scope.core_keywords?.[0]||'',variant_selected:false});changed()}
 function addConflict(){details.value.conflicts.push({id:crypto.randomUUID(),description:'',resolution:''});changed()}
 const facetFields={object:'object',population:'object',mechanism:'mechanism',intervention:'method',
@@ -55,14 +58,14 @@ function visible(group){return [...group.items.filter(item=>item.source==='proje
 function changeKeywords(event){data.value.scope.core_keywords=event.target.value.split(/[,，;；\n]/).map(x=>x.trim()).filter(Boolean);changed()}
 </script>
 <template>
-  <div class="panel-stack">
-    <article class="card" v-if="data?.scope?.status==='draft'">
+  <div class="panel-stack scope-workspace">
+    <article class="card entry-card" v-if="data?.scope?.status==='draft'">
       <h3>生成草稿前，确认两项</h3>
       <p v-if="confirmation" role="status">草稿确认 V{{confirmation.version}} · {{confirmation.applicability==='current'?'已确认':'需复核'}} </p>
       <p v-if="confirmation?.changes.length">变化项：{{confirmation.changes.join('、')}}。上次确认：{{confirmation.core_object}} · {{confirmation.main_question}}</p>
-      <fieldset :disabled="busy||project.role==='reviewer'">
+      <fieldset class="entry-grid main-question" :disabled="busy||project.role==='reviewer'">
         <label>核心研究对象<input v-model="core" maxlength="240" placeholder="例如：食管鳞癌"></label>
-        <label>本轮主问题<textarea v-model="question" maxlength="2000"></textarea></label>
+        <label>本轮主问题<textarea rows="3" v-model="question" maxlength="2000"></textarea></label>
         <p>五项范围和可选词可以稍后补充。草稿仅供核对，执行前还要确认任务。</p>
         <button class="primary" :disabled="!core.trim()||!question.trim()||dirty||data.facet_context?.applicability==='needs_revalidation'"
           @click="command('confirm_draft',{core_object:core,main_question:question})">确认对象与主问题</button>
@@ -82,13 +85,17 @@ function changeKeywords(event){data.value.scope.core_keywords=event.target.value
     <p role="status">{{busy?'正在与服务器同步…':dirty?'有未保存的编辑':saved?'已从服务器恢复／保存':'尚未保存'}}</p>
     <template v-if="data&&details">
       <fieldset :disabled="busy||readonly" class="scope-fields">
-        <article v-if="bulkTerms.length" class="card">
+        <article v-if="bulkTerms.length" class="card entry-card bulk">
           <h3>可选扩展词</h3>
           <label v-for="item in bulkTerms" :key="item.id"><input type="checkbox" v-model="checked" :value="item.id">
             {{item.term}} · {{relationLabels[item.relation]}} · {{item.parent_keyword}} · {{item.source==='graph'?'图谱':item.source==='model'?'模型':'人工'}}</label>
           <button :disabled="!selectedTerms.length" @click="command('save',{bulk_ids:selectedTerms.map(item=>item.id)})">确认所选 {{selectedTerms.length}} 个词</button>
         </article>
-        <article class="card"><h3>原始关键词</h3><p>修改关键词后先保存草稿；既有决定保留并标为待复核。</p><textarea :value="data.scope.core_keywords.join('，')" @change="changeKeywords" /></article>
+        <article class="card entry-card keywords">
+          <h3>原始关键词</h3>
+          <textarea aria-label="原始关键词" rows="2" :value="data.scope.core_keywords.join('，')" @change="changeKeywords" />
+          <small v-if="!readonly">用逗号或换行分隔。修改后请先保存草稿，已有决定将标为待复核。</small>
+        </article>
       </fieldset>
       <ScopeQuestions v-if="details.schema_version===2" :fields="details.research_fields" :labels="labels" :references="facetReferences"
             :suggestions="suggestions" :readonly="readonly||busy" @changed="changed" @select="selectOption"/>
@@ -115,26 +122,130 @@ function changeKeywords(event){data.value.scope.core_keywords=event.target.value
             </div>
             <div v-if="details.legacy_boundary"><p>历史边界：{{details.legacy_boundary}}</p><label><input type="checkbox" v-model="details.legacy_boundary_reviewed" @change="changed">已核对历史文字与当前边界，无意外缩窄</label></div>
           </article>
-          <article class="card"><h3>其他说明（首轮纳排可留空）</h3><label v-for="field in ['include','exclude','resources']" :key="field">{{labels[field]}}<input v-model="details.answers[field]" maxlength="2000" @input="changed"></label></article>
+          <article class="card entry-card"><h3>其他说明（首轮纳排可留空）</h3><div class="entry-grid"><label v-for="field in ['include','exclude','resources']" :key="field">{{labels[field]}}<input v-model="details.answers[field]" maxlength="2000" @input="changed"></label></div></article>
         </template>
-        <article v-for="group in (details.schema_version===2?[]:data.groups)" :key="group.id" class="card"><h3>{{group.title}}</h3><div class="form-grid"><label v-for="field in group.fields" :key="field">{{labels[field]}}<input v-model="details.answers[field]" maxlength="2000" @input="changed"></label></div></article>
-        <article class="card"><h3>按原关键词审核候选词</h3><p v-if="suggestions?.status==='ready'">图谱：{{suggestions.result.graph_status==='AVAILABLE'?'已查询':'无覆盖'}}；模型：{{modelStatusLabels[suggestions.result.model_status]||suggestions.result.model_status}}。同形异义与关系冲突须人工核查。</p><section v-for="group in groups" :key="group.keyword"><h4>{{group.keyword}}（{{group.items.length}}）</h4><div v-for="item in visible(group)" :key="item.id" class="scope-candidate"><label>候选词<input v-model="item.term" :readonly="item.source!=='manual'||data.scope.details.candidates.some(old=>old.id===item.id)" maxlength="200" @input="changed"></label><small>来源：{{({project_keyword:'项目关键词',graph:'知识图谱',model:'模型建议',manual:'人工输入'})[item.source]}} · {{relationLabels[item.relation]}}</small><small v-if="item.source==='graph'">概念：{{item.concept_id}} · 版本：{{item.graph_version}} · 许可：{{item.license}}</small><small v-if="item.source_position">来源定位：{{item.source_position}}</small><p v-if="item.definition">定义：{{item.definition}}</p><p v-if="item.reason">理由：{{item.reason}}</p><p v-if="item.conflict">⚠ 同形异义或来源关系冲突：须核查关系</p><label v-if="item.conflict"><input type="checkbox" v-model="item.relation_reviewed" @change="changed">已人工核查该词关系</label><label v-if="item.conflict&&item.relation_reviewed">关系核查理由<textarea v-model="item.relation_review_reason" maxlength="2000" @input="changed" /></label><label v-if="item.review_required"><input type="checkbox" @change="item.review_required=false;changed()">已复核范围、图谱或权限变化</label><label>关系<select v-model="item.relation" :disabled="item.source!=='manual'||data.scope.details.candidates.some(old=>old.id===item.id)" @change="changed"><option v-for="(label,key) in relationLabels" :key="key" :value="key">{{label}}</option></select></label><label>所属关键词<input v-model="item.parent_keyword" :readonly="item.source!=='manual'||data.scope.details.candidates.some(old=>old.id===item.id)" @input="changed"></label><label v-if="['broader','narrower'].includes(item.relation)"><input type="checkbox" v-model="item.variant_selected" @change="changed">明确选择独立扩展／聚焦变体（不改变主检索组）</label><label>决定<select v-model="item.decision" @change="changed"><option value="pending">待处理</option><option value="accepted">接受</option><option v-if="item.source!=='project_keyword'" value="replaced">替换后接受</option><option value="rejected">拒绝</option></select></label><label v-if="item.decision==='replaced'">替代词<input v-model="item.replacement" maxlength="200" @input="changed"></label></div><button v-if="derived(group).length>5" @click="expanded[group.keyword]=!expanded[group.keyword]">{{expanded[group.keyword]?'收起':'显示其余 '+(derived(group).length-5)+' 项'}}</button></section><button @click="addCandidate">添加人工候选词</button></article>
-        <article class="card"><h3>矛盾与人工语义核查</h3><div v-for="item in details.conflicts" :key="item.id"><label>矛盾说明<textarea v-model="item.description" :readonly="data.scope.details.conflicts.some(old=>old.id===item.id)" @input="changed"></textarea></label><label>解决说明<textarea v-model="item.resolution" @input="changed"></textarea></label></div><button @click="addConflict">记录一项矛盾</button><label>人工核查结论（确认时必填）<textarea v-model="details.semantic_review" placeholder="说明年份、纳排条件与候选词的核查结果；这不是AI确定性判断" @input="changed"></textarea></label></article>
+        <article v-for="group in (details.schema_version===2?[]:data.groups)" :key="group.id" class="card entry-card"><h3>{{group.title}}</h3><div class="form-grid"><label v-for="field in group.fields" :key="field">{{labels[field]}}<input v-model="details.answers[field]" maxlength="2000" @input="changed"></label></div></article>
+        <article class="card entry-card candidates">
+          <h3>按原关键词审核候选词</h3>
+          <p v-if="suggestions?.status==='ready'">图谱：{{suggestions.result.graph_status==='AVAILABLE'?'已查询':'无覆盖'}}；模型：{{modelStatusLabels[suggestions.result.model_status]||suggestions.result.model_status}}。同形异义与关系冲突须人工核查。</p>
+          <section v-for="group in groups" :key="group.keyword">
+            <h4>{{group.keyword}}（{{group.items.length}}）</h4>
+            <div v-for="item in visible(group)" :key="item.id" class="scope-candidate">
+              <div class="term">
+                <template v-if="editable(item)">
+                  <label>候选词<input v-model="item.term" maxlength="200" @input="changed"></label>
+                  <label>所属关键词<input v-model="item.parent_keyword" @input="changed"></label>
+                </template>
+                <strong v-else>{{item.term}}</strong>
+                <small v-if="group.keyword!==item.parent_keyword && !editable(item)">所属关键词：{{item.parent_keyword}}</small>
+                <small>来源：{{({project_keyword:'项目关键词',graph:'知识图谱',model:'模型建议',manual:'人工输入'})[item.source]}}</small>
+              </div>
+              <label v-if="editable(item)">关系
+                <select v-model="item.relation" @change="changed">
+                  <option v-for="(label,key) in relationLabels" :key="key" :value="key">{{label}}</option>
+                </select>
+              </label>
+              <span v-else class="relation">{{relationLabels[item.relation]}}</span>
+              <label>决定
+                <select v-model="item.decision" @change="changed">
+                  <option value="pending">待处理</option>
+                  <option value="accepted">接受</option>
+                  <option v-if="item.source!=='project_keyword'" value="replaced">替换后接受</option>
+                  <option value="rejected">拒绝</option>
+                </select>
+              </label>
+              <label v-if="item.decision==='replaced'" class="full-row">替代词<input v-model="item.replacement" maxlength="200" @input="changed"></label>
+              <div v-if="item.source==='graph'||item.source_position||item.definition||item.reason" class="full-row evidence">
+                <small v-if="item.source==='graph'">概念：{{item.concept_id}} · 版本：{{item.graph_version}} · 许可：{{item.license}}</small>
+                <small v-if="item.source_position">来源定位：{{item.source_position}}</small>
+                <p v-if="item.definition">定义：{{item.definition}}</p>
+                <p v-if="item.reason">理由：{{item.reason}}</p>
+              </div>
+              <p v-if="item.conflict" class="full-row warning">同形异义或来源关系冲突，须核查关系</p>
+              <label v-if="item.conflict" class="full-row check-line"><input type="checkbox" v-model="item.relation_reviewed" @change="changed">已人工核查该词关系</label>
+              <label v-if="item.conflict&&item.relation_reviewed" class="full-row">关系核查理由<textarea v-model="item.relation_review_reason" rows="3" maxlength="2000" @input="changed" /></label>
+              <label v-if="item.review_required" class="full-row check-line"><input type="checkbox" @change="item.review_required=false;changed()">已复核范围、图谱或权限变化</label>
+              <label v-if="['broader','narrower'].includes(item.relation)" class="full-row check-line"><input type="checkbox" v-model="item.variant_selected" @change="changed">明确选择独立扩展／聚焦变体（不改变主检索组）</label>
+            </div>
+            <button v-if="derived(group).length>5" @click="expanded[group.keyword]=!expanded[group.keyword]">{{expanded[group.keyword]?'收起':'显示其余 '+(derived(group).length-5)+' 项'}}</button>
+          </section>
+          <button v-if="!readonly" @click="addCandidate">添加人工候选词</button>
+        </article>
+        <article class="card entry-card">
+          <div class="review-title"><h3>矛盾与人工语义核查</h3><button v-if="!readonly" @click="addConflict">记录一项矛盾</button></div>
+          <div v-for="item in details.conflicts" :key="item.id" class="entry-grid">
+            <label>矛盾说明<textarea rows="4" v-model="item.description" :readonly="data.scope.details.conflicts.some(old=>old.id===item.id)" @input="changed"></textarea></label>
+            <label>解决说明<textarea rows="4" v-model="item.resolution" @input="changed"></textarea></label>
+          </div>
+          <label>人工核查结论（确认时必填）
+            <textarea rows="4" v-model="details.semantic_review" placeholder="说明日期、纳排条件与候选词的核查结果，以及仍需核查的问题" @input="changed"></textarea>
+          </label>
+        </article>
       </fieldset>
       <div class="sticky-actions"><span>范围 V{{data.scope.version}} · {{data.scope.status==='confirmed'?'已确认，历史内容不可改写':'草稿'}}</span><template v-if="project.role!=='reviewer'"><button v-if="data.scope.status==='confirmed'" :disabled="busy" @click="command('edit')">创建后续草稿</button><template v-else><button :disabled="busy" @click="command('save')">保存草稿</button><button class="primary" :disabled="busy" @click="command('confirm')">明确确认并冻结版本</button></template></template></div>
       <FeedbackPanel v-if="data.scope.status==='confirmed'" :project="project" :scope-id="data.scope.id" @saved="emit('saved',$event);load(false)" />
-      <article class="card"><h3>服务器版本历史</h3><details v-for="version in data.history" :key="version.id"><summary>V{{version.version}} · {{version.status==='confirmed'?'已确认':'草稿'}} {{version.confirmed_at||''}}</summary><dl><div v-for="(value,key) in version.details.answers" :key="key"><dt>{{labels[key]}}</dt><dd>{{value}}</dd></div></dl><p>候选决定：{{version.details.candidates}}</p><p>核查：{{version.details.semantic_review}}</p></details></article>
     </template>
     </details>
     <p v-if="error" role="alert">{{error.message}}</p>
+    <slot />
+    <details v-if="data?.history?.length" class="history">
+      <summary>服务器版本历史（{{data.history.length}}）</summary>
+      <details v-for="version in data.history" :key="version.id">
+        <summary>V{{version.version}} · {{version.status==='confirmed'?'已确认':'草稿'}} {{version.confirmed_at||''}}</summary>
+        <dl>
+          <template v-for="(value,key) in version.details.answers" :key="key">
+            <template v-if="value"><dt>{{labels[key]}}</dt><dd>{{value}}</dd></template>
+          </template>
+        </dl>
+        <p v-for="item in version.details.candidates" :key="item.id">
+          {{item.term}} · {{relationLabels[item.relation]}} · {{({accepted:'接受',pending:'待处理',rejected:'拒绝',replaced:'替换为 '+item.replacement})[item.decision]}}
+        </p>
+        <p v-if="version.details.semantic_review">核查：{{version.details.semantic_review}}</p>
+        <details><summary>查看候选词原始记录</summary><pre>{{version.details.candidates}}</pre></details>
+      </details>
+    </details>
   </div>
 </template>
 <style scoped>
 .scope-fields{border:0;padding:0;margin:0;display:grid;gap:16px;min-width:0}
-.scope-candidate{display:grid;gap:8px;border-bottom:1px solid #ddd;padding:12px 0}
-select{max-width:100%;padding:8px}
-dd{overflow-wrap:anywhere}
-button{white-space:normal}
+.scope-workspace,.scope-workspace>details{min-width:0;overflow-wrap:anywhere}
+.scope-workspace>details:not(.history)>summary{padding:8px 0}
+.scope-workspace>details>p{font-size:14px;margin:8px 0;line-height:1.55}
+.scope-workspace>details>button{margin:4px 8px 4px 0}
+.scope-workspace>details>.card,.scope-workspace>details>.scope-fields,.sticky-actions{margin-top:12px}
+.sticky-actions{flex-wrap:wrap;gap:8px;padding:10px 12px}
+.entry-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,200px),1fr));gap:4px 12px;border:0;padding:0;margin:0;min-width:0}
+.entry-grid label{margin:6px 0}
+.entry-grid>p,.entry-grid>button{grid-column:1/-1;justify-self:start}
+.main-question>label{grid-column:1/-1}
+.review-title{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px}
+.review-title h3{margin:0}
+.bulk label{display:flex;align-items:center;font-weight:400}
+.keywords small{display:block;margin-top:6px}
+.candidates{container-type:inline-size}
+.candidates section{margin:10px 0}
+.candidates h4{background:#f2f6f3;border-radius:6px;font-size:14px;padding:6px 10px;margin:0}
+.scope-candidate{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr) 136px;align-items:center;gap:8px 12px;padding:8px 0}
+.scope-candidate+.scope-candidate{border-top:1px solid var(--line)}
+.scope-candidate label{margin:0}
+.term{display:grid;gap:5px;min-width:0}
+.relation,.evidence{font-size:14px;color:#49665e}
+.full-row{grid-column:1/-1}
+.scope-candidate .warning{color:#9b491a}
+.evidence{display:grid;gap:4px;padding:8px 12px;background:#f5f8f6;border-radius:6px}
+@container (max-width:510px){
+  .scope-candidate{grid-template-columns:minmax(0,1fr) minmax(0,130px)}
+  .term{grid-column:1/-1}
+}
+@container (max-width:250px){
+  .scope-candidate{grid-template-columns:1fr}
+}
+.history{font-size:13px;color:#526961;border-top:1px solid var(--line);padding:12px 0 0;line-height:1.6}
+.history summary{font-weight:500}
+.history details{margin:8px 0 0 12px}
+.history dl{display:grid;grid-template-columns:auto minmax(0,1fr);gap:4px 12px}
+.history dd,.history p{margin:0}
+.history pre{white-space:pre-wrap;overflow-wrap:anywhere}
 .boundary-card{container-type:inline-size;min-width:0;padding:16px}
 .boundary-card h3,.boundary-card h4,.boundary-card label{margin:0}
 .boundary-card h4{font-size:14px;line-height:30px}

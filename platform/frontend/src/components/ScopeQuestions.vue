@@ -58,8 +58,10 @@ watch(() => props.fields, fields => {
 
 <template>
   <article class="card question">
-    <div class="progress" aria-live="polite">第 {{index + 1}} / {{questions.length}} 题 · 已填写 {{complete}} 项</div>
-    <h3 ref="heading" tabindex="-1">{{labels[key]}}</h3>
+    <header>
+      <h3 ref="heading" tabindex="-1">{{labels[key]}}</h3>
+      <div class="progress" aria-live="polite">第 {{index + 1}} / {{questions.length}} 题 · 已填写 {{complete}} 项</div>
+    </header>
     <p>{{questions[index][1]}}</p>
     <ul v-if="references(key).length">
       <li v-for="(row,i) in references(key)" :key="i">
@@ -69,7 +71,7 @@ watch(() => props.fields, fields => {
     <p v-if="key==='mechanism'">请将尚未证实的机制作为待核查假设。</p>
     <template v-if="options">
       <p v-if="options.question">{{options.question}}</p>
-      <label v-for="option in options.options" :key="option.id">
+      <label class="option" v-for="option in options.options" :key="option.id">
         <input type="checkbox" :disabled="readonly" :checked="answer.selected?.includes(option.id)"
           @change="emit('select',key,option,$event.target.checked)">
         {{option.text}}<small>理由：{{option.reason}} · 来源：本项目模型建议</small>
@@ -79,7 +81,7 @@ watch(() => props.fields, fields => {
       <textarea :key="key" :value="answer.text" :readonly="readonly" maxlength="2000" rows="3" placeholder="填写答案，或稍后补充"
         @input="update($event.target.value)" />
     </label>
-    <label v-if="answer.review_required && !readonly">
+    <label class="check-line" v-if="answer.review_required && !readonly">
       <input type="checkbox" @change="answer.review_required=false;emit('changed')">已复核上一版本答案
     </label>
     <p v-if="answer.status==='not_applicable'">此项已标记为不适用。</p>
@@ -99,8 +101,15 @@ watch(() => props.fields, fields => {
 </template>
 
 <style scoped>
-.question {display:grid;gap:12px;min-width:0}
-.question h3,.question p {margin:0}
-.progress {font-size:14px;color:#49665e}
-.actions {display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+.question {display:grid;gap:8px;min-width:0}
+.question header,.actions {display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.question header {justify-content:space-between}
+.question h3,.question p,.question label,.question ul {margin:0}
+.question ul {padding-left:18px;font-size:14px;color:#49665e}
+.progress {font-size:13px;color:#49665e}
+.question .option {grid-template-columns:16px minmax(0,1fr);gap:4px 10px;align-items:start;padding:9px 10px;background:#f5f8f6;border-radius:8px;font-size:14px}
+.option input {margin-top:3px}
+.option small {grid-column:2;font-weight:400;font-size:13px}
+.question textarea {min-height:96px}
+.actions {margin-top:4px}
 </style>

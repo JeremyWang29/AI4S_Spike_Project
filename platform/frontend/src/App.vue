@@ -102,9 +102,10 @@ const percent=value=>`${(Number(value)*100).toFixed(1)}%`
           </div>
 
           <div v-else-if="currentStep.id==='scope'&&!selected.demo" class="panel-stack">
-            <ScopePanel :key="selected.id" :project="selected" :facet-refresh="facetRefresh" :drafts="scopeDrafts" @saved="scopeSaved"/>
-            <FacetDecisionPanel :key="'facets-'+selected.id" :project="selected" @confirmed="facetRefresh++"/>
-            <SearchPlanDraft :key="'plan-'+selected.id+'-'+facetRefresh" :project="selected"/>
+            <ScopePanel :key="selected.id" :project="selected" :facet-refresh="facetRefresh" :drafts="scopeDrafts" @saved="scopeSaved">
+              <FacetDecisionPanel :key="'facets-'+selected.id" :project="selected" @confirmed="facetRefresh++"/>
+              <SearchPlanDraft :key="'plan-'+selected.id+'-'+facetRefresh" :project="selected"/>
+            </ScopePanel>
           </div>
           <div v-else-if="currentStep.id==='scope'" class="panel-stack">
             <article v-for="group in scopeGroups" :key="group.title" class="card"><div class="card-title"><span class="overline">SCOPE INTERVIEW</span><PreviewBadge label="浏览器范围草稿 · 未写入服务器"/></div><h3>{{group.title}}</h3><div class="form-grid"><label v-for="field in group.fields" :key="field[0]">{{field[1]}}<input v-model="preview.scope[field[0]]" @change="updateScope"></label></div></article>
