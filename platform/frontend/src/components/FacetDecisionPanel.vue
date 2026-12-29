@@ -6,7 +6,7 @@ const props = defineProps({project: {type: Object, required: true}})
 const emit = defineEmits(['confirmed'])
 const proposal = ref(null), decision = ref(null), selected = ref([]), manual = ref([])
 const suggestions = ref({}), loading = ref(false), saving = ref(false), error = ref('')
-const uses = {core: '核心', expansion: '扩展', screening: '筛选参考', deferred: '暂缓', not_in_scope: '不纳入'}
+const uses = {core: '核心', expansion: '单独补查', screening: '筛选时参考', deferred: '稍后决定', not_in_scope: '不纳入'}
 let pending = null
 
 const activeSuggestions = computed(() => Object.values(suggestions.value)
@@ -92,30 +92,31 @@ onMounted(load)
 
 <template>
   <details class="card">
-    <summary>领域与一级分面 · 可选设置</summary>
-    <p v-if="decision" role="status">已保存决定 V{{ decision.version }}{{ applicable ? '' : '，请复核当前建议' }}</p>
-    <p v-if="loading" role="status">正在读取分面建议…</p>
+    <summary>选择研究领域和检索角度（可选）</summary>
+    <p v-if="decision" role="status">已保存的选择 V{{ decision.version }}{{ applicable ? '' : '，请重新检查建议' }}</p>
+    <p v-if="loading" role="status">正在读取建议…</p>
     <p v-if="error" role="alert">{{ error }}</p>
     <button type="button" :disabled="loading || saving" @click="load">重新读取建议</button>
     <fieldset v-if="proposal" :disabled="loading || saving || project.role === 'reviewer'">
-      <legend>选择领域与分面用途</legend>
+      <legend>选择领域，确定每个角度的用途</legend>
+      <p>例如，研究放疗抵抗时，可以从疾病、治疗方式和治疗效果三个角度查找文献。</p>
       <label v-for="domain in proposal.domains" :key="domain.domain_code">
         <input v-model="selected" type="checkbox" :value="domain.domain_code">
         {{ domain.label }} · 匹配 {{ domain.matched_terms.join('、') }}
       </label>
-      <p v-if="!proposal.domains.length">暂无匹配的已发布模板，可手动定义分面。</p>
+      <p v-if="!proposal.domains.length">没有找到匹配的领域模板。你可以自行添加检索角度。</p>
       <div v-if="optional.length">
-        <h4>可选扩展 · 勾选后一起设为扩展</h4>
+        <h4>勾选想单独补查的角度</h4>
         <label v-for="row in optional" :key="row.id"><input type="checkbox" v-model="checked" :value="row.id">
-          {{row.label}} · {{row.domain}} · {{row.basis}}</label>
-        <button type="button" :disabled="!chosen.length" @click="save(true)">确认所选 {{chosen.length}} 个扩展分面</button>
+          {{row.label}} · {{proposal.domains.find(domain=>domain.domain_code===row.domain)?.label}} · {{row.basis}}</label>
+        <button type="button" :disabled="!chosen.length" @click="save(true)">确认所选 {{chosen.length}} 个补查角度</button>
       </div>
       <div class="tag-row">
         <button v-for="term in proposal.core_object_candidates" :key="term" type="button" @click="add(term)">添加 {{ term }}</button>
-        <button type="button" @click="add()">新增分面</button>
+        <button type="button" @click="add()">添加检索角度</button>
       </div>
       <div v-for="row in rows" :key="row.id" class="form-grid">
-        <label>分面名称<input v-model="row.label" maxlength="240"></label>
+        <label>检索角度<input v-model="row.label" maxlength="240"></label>
         <label>用途<select v-model="row.use"><option value="">请选择</option>
           <option v-for="(label, value) in uses" :key="value" :value="value">{{ label }}</option>
         </select></label>
@@ -124,8 +125,8 @@ onMounted(load)
         <small v-if="row.basis">{{ row.basis }}</small>
         <button v-if="!row.source_key" type="button" @click="manual = manual.filter(item => item.id !== row.id)">移除</button>
       </div>
-      <p>逐项选择用途，并标记至少一个核心研究对象。</p>
-      <button type="button" :disabled="!ready" @click="save(false)">{{ saving ? '正在保存…' : '确认并保存分面' }}</button>
+      <p>请为每个角度选择用途，至少将一个核心角度标为研究对象。</p>
+      <button type="button" :disabled="!ready" @click="save(false)">{{ saving ? '正在保存…' : '保存检索角度' }}</button>
     </fieldset>
   </details>
 </template>

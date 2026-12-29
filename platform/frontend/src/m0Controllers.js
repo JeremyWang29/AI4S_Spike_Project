@@ -15,7 +15,7 @@ export function scopeController({api,project,emit,drafts={}}){
     try{
       const result=await api.scope(id);if(!current(ticket))return
       const draft=restore&&drafts[id]
-      if(draft){data.value=clone(draft.data);details.value=clone(draft.details);attempt=draft.attempt;changed();if(result.project_revision!==data.value.project_revision)error.value={code:'REVISION_CONFLICT',message:'服务器版本已变化；本地未保存内容已保留',recovery:'核对并合并后再保存'}}
+      if(draft){data.value=clone(draft.data);details.value=clone(draft.details);attempt=draft.attempt;changed();if(result.project_revision!==data.value.project_revision)error.value={code:'REVISION_CONFLICT',message:'服务器版本已变化；本地未保存内容已保留',recovery:'请核对修改后再保存。'}}
       else apply(result)
     }catch(e){if(current(ticket))error.value=e}finally{if(current(ticket))busy.value=false}
   }
@@ -36,7 +36,7 @@ export function scopeController({api,project,emit,drafts={}}){
   }
   async function recommend(regenerate=false){
     if(busy.value||!data.value||!api.suggestions||dirty.value||data.value.scope?.status!=='draft'){
-      if(dirty.value)error.value={code:'UNSAVED_SCOPE',message:'请先保存五项研究内容，再生成候选词'}
+      if(dirty.value)error.value={code:'UNSAVED_SCOPE',message:'请先保存回答，再获取检索词建议。'}
       return
     }
     const id=project().id,ticket=gate.begin(id);busy.value=true;error.value=null
@@ -63,7 +63,7 @@ export function scopeController({api,project,emit,drafts={}}){
   }
   async function setExternal(allowed){
     if(busy.value||!data.value||dirty.value){
-      if(dirty.value)error.value={code:'UNSAVED_SCOPE',message:'请先保存范围修改，再更改外部处理许可'}
+      if(dirty.value)error.value={code:'UNSAVED_SCOPE',message:'请先保存研究范围，再更改外部 AI 的使用权限。'}
       return
     }
     const id=project().id,ticket=gate.begin(id);busy.value=true;error.value=null

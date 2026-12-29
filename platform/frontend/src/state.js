@@ -1,26 +1,26 @@
 export const stages = [
-  ['overview','项目'],['retrieval','检索工作台'],['gold','Gold 评估'],['navigation','研究导航'],
-  ['evidence','证据与空白'],['decision','选题决策'],['assets','图谱后台'],['monitor','监测与任务']
+  ['overview','项目'],['retrieval','检索工作台'],['gold','检索效果评估'],['navigation','研究导航'],
+  ['evidence','证据与研究空白'],['decision','选题决策'],['assets','知识图谱管理'],['monitor','监测与任务']
 ]
 
 export const workflowSteps = [
   {id:'project', number:1, label:'项目信息', short:'建项'},
-  {id:'scope', number:2, label:'范围与概念', short:'范围'},
+  {id:'scope', number:2, label:'研究范围与检索方案', short:'范围'},
   {id:'platforms', number:3, label:'检索平台', short:'平台'},
-  {id:'exploration', number:4, label:'探索检索', short:'探索'},
-  {id:'seeds', number:5, label:'种子与知识构建', short:'知识'},
-  {id:'evaluation', number:6, label:'Gold与正式检索', short:'评估'},
-  {id:'corpus', number:7, label:'语料确认', short:'语料'},
+  {id:'exploration', number:4, label:'初步检索', short:'初检'},
+  {id:'seeds', number:5, label:'挑选代表文献', short:'选文献'},
+  {id:'evaluation', number:6, label:'检查查全率和查准率', short:'评估'},
+  {id:'corpus', number:7, label:'确认分析材料', short:'材料'},
   {id:'analysis', number:8, label:'统计与引文分析', short:'分析'},
 ]
 
 export function statusLabel(value){return ({
-  qualified:'已通过', blocked:'阻断', unconfigured:'待配置', unknown:'未核验', ready:'可继续',
-  complete:'已完成', current:'当前步骤', locked:'待前序完成', needs_revalidation:'需重新验证',
-  enabled:'预计可用', exploratory_only:'仅探索', validated:'双85%已验证', not_started:'未开始'
+  qualified:'已通过', blocked:'暂时无法进行', unconfigured:'待配置', unknown:'未核验', ready:'可继续',
+  complete:'已完成', current:'当前步骤', locked:'等待前面步骤完成', needs_revalidation:'需要重新检查',
+  enabled:'预计可用', exploratory_only:'仅供初步参考', validated:'查全率和查准率均达标', not_started:'未开始'
 })[value]||value}
 
-export function nextAction(item){return item.recovery||'查看依赖和核查记录'}
+export function nextAction(item){return item.recovery||'查看还需要完成哪些步骤'}
 
 export const workAreas = {
   overview:{kicker:'PROJECT CONTROL',title:'项目依赖与版本',description:'从轻量建项进入八步研究流程。',actions:['新建项目','查看范围版本']},
@@ -33,7 +33,7 @@ export const workAreas = {
   monitor:{kicker:'RELIABLE EXECUTION',title:'任务与持续监测',description:'固定版本执行，失败与人工待办均可恢复。',actions:['查看任务状态','查看监测待办']}
 }
 
-const item = (id,name,group,full=false) => ({id,name,group,full,ruleState:full?'示例规则已成形，实际执行前仍需平台核对':'目录可选，规则待核对'})
+const item = (id,name,group,full=false) => ({id,name,group,full,ruleState:full?'有示例检索式，使用前请核对平台规则':'可选平台，暂时只能查看检索思路'})
 export const platforms = [
   item('cnki','中国知网 CNKI','中文文献',true), item('wanfang','万方数据','中文文献'), item('cqvip','维普中文期刊','中文文献'),
   item('wos','Web of Science','综合外文',true), item('scopus','Scopus','综合外文'), item('proquest','ProQuest','综合外文'), item('ebsco','EBSCOhost','综合外文'), item('sciencedirect','ScienceDirect','综合外文'), item('springer','Springer Link','综合外文'), item('wiley','Wiley Online','综合外文'), item('arxiv','arXiv','综合外文'),
@@ -44,9 +44,9 @@ export const platforms = [
 ]
 
 export const evidenceStates = [
-  {id:'not_retrieved',label:'尚未检索到证据',detail:'在已记录范围和覆盖内未检索到，不能解释为不存在。'},
-  {id:'insufficient',label:'证据不足',detail:'已有材料无法支持稳定判断，需要补充数据或验证。'},
-  {id:'conflicting',label:'证据相互冲突',detail:'不同研究给出不一致结果，需要分析条件差异。'},
+  {id:'not_retrieved',label:'尚未检索到证据',detail:'在这次检索的范围内没有找到相关证据。扩大范围后可能会找到。'},
+  {id:'insufficient',label:'证据不足',detail:'找到了相关研究，但现有结果还不足以得出结论。'},
+  {id:'conflicting',label:'证据相互冲突',detail:'不同研究的结论不一致。请比较研究对象、方法和条件。'},
 ]
 
 export function demoProject(){

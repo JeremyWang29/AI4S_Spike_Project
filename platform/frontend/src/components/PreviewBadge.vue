@@ -1,4 +1,4 @@
 <script setup>
-defineProps({label:{type:String,default:'交互预览 · 未连接真实服务'}})
+defineProps({label:{type:String,default:'示例数据'}})
 </script>
-<template><span class="preview-badge" aria-label="模拟内容来源">{{label}}</span></template>
+<template><span class="preview-badge" aria-label="数据来源">{{label}}</span></template>

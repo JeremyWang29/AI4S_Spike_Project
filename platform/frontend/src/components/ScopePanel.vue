@@ -41,8 +41,15 @@ function facetReferences(field){
   return context.items.filter(row=>!['deferred','not_in_scope'].includes(row.use)
     && (row.is_core_object?'object':facetFields[row.source.key]||facetFields[row.source.relation])===field)
 }
-const relationLabels={original:'原始词',synonym:'同义词（并入原词组）',broader:'上位词（扩展变体）',narrower:'下位词（聚焦变体）',related:'相关词（仅补充检索）'}
-const modelStatusLabels={AVAILABLE:'已生成',DENIED:'未授权',UNCONFIGURED:'未配置',FAILED:'调用失败',QUOTA_EXHAUSTED:'额度用尽，已保留图谱建议'}
+const relationLabels={original:'原关键词',synonym:'同义词（与原词一起检索）',broader:'上位词（范围更广）',narrower:'下位词（范围更窄）',related:'相关词（单独补查）'}
+const sourceLabels={project_keyword:'项目关键词',graph:'知识图谱',model:'AI 建议',manual:'自行添加'}
+const changeLabels={
+  core_object:'研究对象',main_question:'研究问题',direction:'研究方向',core_keywords:'关键词',
+  answers:'研究范围',pending_fields:'待回答的问题',boundary:'日期、语言或类型',conflicts:'冲突记录',
+  candidates:'检索词',facet_decision_ref:'检索角度',facet_templates:'领域模板',facets:'检索角度',
+  facet_review_required:'检索角度待确认',object_conflict:'研究对象不一致'
+}
+const modelStatusLabels={AVAILABLE:'已生成',DENIED:'未获许可',UNCONFIGURED:'暂未接入',FAILED:'生成失败',QUOTA_EXHAUSTED:'额度已用完，仍可使用知识图谱建议'}
 const options={languages:{unlimited:'不限',zh:'中文',en:'英文',ja:'日文',de:'德文',fr:'法文',other:'其他'},literature_types:{unlimited:'不限',article:'研究论文',review:'综述',systematic_review:'系统综述',meta_analysis:'Meta分析',preprint:'预印本',conference:'会议论文',thesis:'学位论文',other:'其他'},patent_types:{unlimited:'不限',invention:'发明',utility_model:'实用新型',design:'外观设计',other:'其他'}}
 function toggleBoundary(key,value,checked){let values=details.value.boundary[key];values=checked?(value==='unlimited'?['unlimited']:[...values.filter(v=>v!=='unlimited'),value]):values.filter(v=>v!==value);details.value.boundary[key]=values.length?values:['unlimited'];changed()}
 const expanded=ref({})
@@ -60,41 +67,41 @@ function changeKeywords(event){data.value.scope.core_keywords=event.target.value
 <template>
   <div class="panel-stack scope-workspace">
     <article class="card entry-card" v-if="data?.scope?.status==='draft'">
-      <h3>生成草稿前，确认两项</h3>
-      <p v-if="confirmation" role="status">草稿确认 V{{confirmation.version}} · {{confirmation.applicability==='current'?'已确认':'需复核'}} </p>
-      <p v-if="confirmation?.changes.length">变化项：{{confirmation.changes.join('、')}}。上次确认：{{confirmation.core_object}} · {{confirmation.main_question}}</p>
+      <h3>先确定研究对象和问题</h3>
+      <p v-if="confirmation" role="status">对象与问题 V{{confirmation.version}} · {{confirmation.applicability==='current'?'已确认':'请重新确认'}} </p>
+      <p v-if="confirmation?.changes.length">变化项：{{[...new Set(confirmation.changes.map(key=>changeLabels[key]||'项目内容'))].join('、')}}。上次确认：{{confirmation.core_object}} · {{confirmation.main_question}}</p>
       <fieldset class="entry-grid main-question" :disabled="busy||project.role==='reviewer'">
         <label>核心研究对象<input v-model="core" maxlength="240" placeholder="例如：食管鳞癌"></label>
-        <label>本轮主问题<textarea rows="3" v-model="question" maxlength="2000"></textarea></label>
-        <p>五项范围和可选词可以稍后补充。草稿仅供核对，执行前还要确认任务。</p>
+        <label>这次想回答的问题<textarea rows="3" v-model="question" maxlength="2000"></textarea></label>
+        <p>确认这两项后，可在下方生成检索草稿。其他问题和检索词可以稍后补充。</p>
         <button class="primary" :disabled="!core.trim()||!question.trim()||dirty||data.facet_context?.applicability==='needs_revalidation'"
-          @click="command('confirm_draft',{core_object:core,main_question:question})">确认对象与主问题</button>
+          @click="command('confirm_draft',{core_object:core,main_question:question})">确认研究对象和问题</button>
       </fieldset>
       <p v-if="dirty">请先保存详细设置中的修改。</p>
     </article>
     <details :open="readonly||dirty||!!error">
-    <summary>展开详细设置 · 五项范围、词项与正式范围确认</summary>
-    <p class="callout">可按已保存的回答主动请求候选词。歧义和来源冲突需单独核查。</p>
-    <p v-if="data?.facet_context">分面决定 V{{data.facet_context.ref.version}} · {{data.facet_context.applicability==='current'?'仅作填写参考，请自行确认答案':'当前建议已变化，请先复核分面'}}</p>
-    <div v-if="data?.scope?.status==='draft'&&project.role!=='reviewer'"><p>图谱：{{data.providers.knowledge_graph==='AVAILABLE'?'本项目有可用术语':'当前关键词无覆盖'}}；外部模型：{{data.external_processing_allowed?'已允许':'未允许'}}。</p><button :disabled="busy||dirty" @click="setExternal(!data.external_processing_allowed)">{{data.external_processing_allowed?'撤回外部处理许可':'允许外部模型处理本项目已保存的研究内容'}}</button></div>
-    <p v-if="suggestions" role="status">建议状态：{{({ready:'可选建议已准备',UNCONFIGURED:'模型未配置，可人工填写',DENIED:'项目未允许外部处理，可人工填写',failed:'模型调用失败，可人工填写或明确重试',pending:'相同请求处理中',stale:'项目已变化，建议已作废',QUOTA_EXHAUSTED:'调用额度已用完'})[suggestions.status]||suggestions.status}}</p>
-    <button v-if="!readonly" :disabled="busy||dirty" @click="recommend(false)">根据已保存范围生成候选词</button>
-    <button v-if="!readonly&&suggestions" :disabled="busy||dirty" @click="recommend(true)">明确重新生成／重试（模型调用可能消耗额度）</button>
-    <button v-if="!readonly&&suggestions?.status==='pending'" :disabled="busy" @click="recommend()">检查已有建议是否完成（不产生新调用）</button>
-    <div v-if="error" class="form-error" role="alert"><b>{{error.message}}</b><span>{{error.recovery}}</span><p v-if="error.code==='REVISION_CONFLICT'">本地编辑仍保留。可先复制文本，再载入服务器最新版本重新合并。</p><button :disabled="busy" @click="load(false)">载入服务器版本（覆盖本地编辑）</button></div>
-    <p role="status">{{busy?'正在与服务器同步…':dirty?'有未保存的编辑':saved?'已从服务器恢复／保存':'尚未保存'}}</p>
+    <summary>{{readonly?'查看研究范围、检索词和导入记录':'详细设置 · 回答五个问题、选择检索词、确认范围'}}</summary>
+    <p v-if="!readonly" class="callout">保存回答后，可以请系统推荐检索词。遇到一词多义或不同来源说法不一致时，请逐条核对。</p>
+    <p v-if="data?.facet_context">检索角度 V{{data.facet_context.ref.version}} · {{data.facet_context.applicability==='current'?'已保存，可在回答问题时参考':'建议有变化，请先检查检索角度'}}</p>
+    <div v-if="data?.scope?.status==='draft'&&project.role!=='reviewer'"><p>知识图谱：{{data.providers.knowledge_graph==='AVAILABLE'?'有可参考的词':'没有找到相关词'}}；外部 AI：{{data.external_processing_allowed?'已允许':'未允许'}}。</p><button :disabled="busy||dirty" @click="setExternal(!data.external_processing_allowed)">{{data.external_processing_allowed?'撤回外部 AI 使用许可':'允许将已保存的研究内容发送给外部 AI'}}</button></div>
+    <p v-if="suggestions" role="status">{{({ready:'建议已生成，请在下方选择。',UNCONFIGURED:'暂未接入 AI，你可以自行填写。',DENIED:'项目未允许使用外部 AI，你可以自行填写。',failed:'AI 暂时无法生成建议，请自行填写或重试。',pending:'正在生成建议，请稍后查看。',stale:'项目内容有变化，请重新生成建议。',QUOTA_EXHAUSTED:'AI 使用额度已用完，请自行填写。'})[suggestions.status]||'请稍后重新查看建议。'}}</p>
+    <button v-if="!readonly" :disabled="busy||dirty" @click="recommend(false)">根据已保存的回答推荐检索词</button>
+    <button v-if="!readonly&&suggestions" :disabled="busy||dirty" @click="recommend(true)">重新生成建议（可能消耗 AI 额度）</button>
+    <button v-if="!readonly&&suggestions?.status==='pending'" :disabled="busy" @click="recommend()">查看生成进度（不消耗额度）</button>
+    <div v-if="error" class="form-error" role="alert"><b>{{error.message}}</b><span>{{error.recovery}}</span><p v-if="error.code==='REVISION_CONFLICT'">你的修改还在。请先复制需要保留的内容，再载入最新版本并重新填写。</p><button v-if="dirty" :disabled="busy" @click="load(false)">载入已保存版本（会覆盖未保存的修改）</button><button v-else :disabled="busy" @click="load(false)">重新读取研究范围</button></div>
+    <p role="status">{{busy?'正在同步…':dirty?'你有未保存的修改':saved?'已保存':'尚未保存'}}</p>
     <template v-if="data&&details">
       <fieldset :disabled="busy||readonly" class="scope-fields">
         <article v-if="bulkTerms.length" class="card entry-card bulk">
-          <h3>可选扩展词</h3>
+          <h3>批量选择补充检索词</h3>
           <label v-for="item in bulkTerms" :key="item.id"><input type="checkbox" v-model="checked" :value="item.id">
-            {{item.term}} · {{relationLabels[item.relation]}} · {{item.parent_keyword}} · {{item.source==='graph'?'图谱':item.source==='model'?'模型':'人工'}}</label>
+            {{item.term}} · {{relationLabels[item.relation]}} · {{item.parent_keyword}} · {{item.source==='graph'?'知识图谱':item.source==='model'?'AI 建议':'自行添加'}}</label>
           <button :disabled="!selectedTerms.length" @click="command('save',{bulk_ids:selectedTerms.map(item=>item.id)})">确认所选 {{selectedTerms.length}} 个词</button>
         </article>
         <article class="card entry-card keywords">
           <h3>原始关键词</h3>
           <textarea aria-label="原始关键词" rows="2" :value="data.scope.core_keywords.join('，')" @change="changeKeywords" />
-          <small v-if="!readonly">用逗号或换行分隔。修改后请先保存草稿，已有决定将标为待复核。</small>
+          <small v-if="!readonly">用逗号或换行分隔。修改后先保存草稿，再检查之前选过的词。</small>
         </article>
       </fieldset>
       <ScopeQuestions v-if="details.schema_version===2" :fields="details.research_fields" :labels="labels" :references="facetReferences"
@@ -102,7 +109,7 @@ function changeKeywords(event){data.value.scope.core_keywords=event.target.value
       <fieldset :disabled="busy||readonly" class="scope-fields">
         <template v-if="details.schema_version===2">
           <article class="card boundary-card">
-            <h3>时间与类型边界</h3>
+            <h3>检索日期、语言和类型</h3>
             <div class="date-controls">
               <label>起始日期<input type="date" :value="details.boundary.start||''" @input="details.boundary.start=$event.target.value||null;changed()"></label>
               <label>结束日期<input type="date" :value="details.boundary.end||''" @input="details.boundary.end=$event.target.value||null;changed()"></label>
@@ -111,7 +118,7 @@ function changeKeywords(event){data.value.scope.core_keywords=event.target.value
                 <option value="publication">公开日期</option><option value="application">申请日期</option>
               </select></label>
             </div>
-            <p>默认不限，含起止当天。文献按发表日期筛选，日期缺失或精度不足时需人工核对。</p>
+            <p>默认不限日期。起止当天都算在内。文献按发表日期筛选，日期不完整时请手动核对。</p>
             <div v-for="(choices,key) in options" :key="key" class="boundary-group">
               <h4>{{({languages:'语言',literature_types:'文献类型',patent_types:'专利类型'})[key]}}</h4>
               <div class="boundary-options">
@@ -120,73 +127,74 @@ function changeKeywords(event){data.value.scope.core_keywords=event.target.value
                 </label>
               </div>
             </div>
-            <div v-if="details.legacy_boundary"><p>历史边界：{{details.legacy_boundary}}</p><label><input type="checkbox" v-model="details.legacy_boundary_reviewed" @change="changed">已核对历史文字与当前边界，无意外缩窄</label></div>
+            <div v-if="details.legacy_boundary"><p>以前设置的范围：{{details.legacy_boundary}}</p><label><input type="checkbox" v-model="details.legacy_boundary_reviewed" @change="changed">我已核对新旧范围，确认没有误删条件</label></div>
           </article>
-          <article class="card entry-card"><h3>其他说明（首轮纳排可留空）</h3><div class="entry-grid"><label v-for="field in ['include','exclude','resources']" :key="field">{{labels[field]}}<input v-model="details.answers[field]" maxlength="2000" @input="changed"></label></div></article>
+          <article class="card entry-card"><h3>其他说明（第一次检索可留空）</h3><div class="entry-grid"><label v-for="field in ['include','exclude','resources']" :key="field">{{labels[field]}}<input v-model="details.answers[field]" maxlength="2000" @input="changed"></label></div></article>
         </template>
         <article v-for="group in (details.schema_version===2?[]:data.groups)" :key="group.id" class="card entry-card"><h3>{{group.title}}</h3><div class="form-grid"><label v-for="field in group.fields" :key="field">{{labels[field]}}<input v-model="details.answers[field]" maxlength="2000" @input="changed"></label></div></article>
         <article class="card entry-card candidates">
-          <h3>按原关键词审核候选词</h3>
-          <p v-if="suggestions?.status==='ready'">图谱：{{suggestions.result.graph_status==='AVAILABLE'?'已查询':'无覆盖'}}；模型：{{modelStatusLabels[suggestions.result.model_status]||suggestions.result.model_status}}。同形异义与关系冲突须人工核查。</p>
+          <h3>按关键词选择检索词</h3>
+          <p v-if="!readonly">同义词可和原词一起检索。范围更广或更窄的词可单独补查。请逐个选择使用、替换或不使用。</p>
+          <p v-if="suggestions?.status==='ready'">知识图谱：{{suggestions.result.graph_status==='AVAILABLE'?'已查询':'没有找到相关词'}}；AI：{{modelStatusLabels[suggestions.result.model_status]||'状态待确认'}}。有歧义的词请逐个检查。</p>
           <section v-for="group in groups" :key="group.keyword">
             <h4>{{group.keyword}}（{{group.items.length}}）</h4>
             <div v-for="item in visible(group)" :key="item.id" class="scope-candidate">
               <div class="term">
                 <template v-if="editable(item)">
-                  <label>候选词<input v-model="item.term" maxlength="200" @input="changed"></label>
-                  <label>所属关键词<input v-model="item.parent_keyword" @input="changed"></label>
+                  <label>检索词<input v-model="item.term" maxlength="200" @input="changed"></label>
+                  <label>对应的原关键词<input v-model="item.parent_keyword" @input="changed"></label>
                 </template>
                 <strong v-else>{{item.term}}</strong>
                 <small v-if="group.keyword!==item.parent_keyword && !editable(item)">所属关键词：{{item.parent_keyword}}</small>
-                <small>来源：{{({project_keyword:'项目关键词',graph:'知识图谱',model:'模型建议',manual:'人工输入'})[item.source]}}</small>
+                <small>来源：{{sourceLabels[item.source]}}</small>
               </div>
-              <label v-if="editable(item)">关系
+              <label v-if="editable(item)">与原词的关系
                 <select v-model="item.relation" @change="changed">
                   <option v-for="(label,key) in relationLabels" :key="key" :value="key">{{label}}</option>
                 </select>
               </label>
               <span v-else class="relation">{{relationLabels[item.relation]}}</span>
-              <label>决定
+              <label>如何处理
                 <select v-model="item.decision" @change="changed">
-                  <option value="pending">待处理</option>
-                  <option value="accepted">接受</option>
-                  <option v-if="item.source!=='project_keyword'" value="replaced">替换后接受</option>
-                  <option value="rejected">拒绝</option>
+                  <option value="pending">待选择</option>
+                  <option value="accepted">使用</option>
+                  <option v-if="item.source!=='project_keyword'" value="replaced">替换</option>
+                  <option value="rejected">不使用</option>
                 </select>
               </label>
-              <label v-if="item.decision==='replaced'" class="full-row">替代词<input v-model="item.replacement" maxlength="200" @input="changed"></label>
+              <label v-if="item.decision==='replaced'" class="full-row">改用这个词<input v-model="item.replacement" maxlength="200" @input="changed"></label>
               <div v-if="item.source==='graph'||item.source_position||item.definition||item.reason" class="full-row evidence">
                 <small v-if="item.source==='graph'">概念：{{item.concept_id}} · 版本：{{item.graph_version}} · 许可：{{item.license}}</small>
-                <small v-if="item.source_position">来源定位：{{item.source_position}}</small>
+                <small v-if="item.source_position">出处：{{item.source_position}}</small>
                 <p v-if="item.definition">定义：{{item.definition}}</p>
                 <p v-if="item.reason">理由：{{item.reason}}</p>
               </div>
-              <p v-if="item.conflict" class="full-row warning">同形异义或来源关系冲突，须核查关系</p>
-              <label v-if="item.conflict" class="full-row check-line"><input type="checkbox" v-model="item.relation_reviewed" @change="changed">已人工核查该词关系</label>
-              <label v-if="item.conflict&&item.relation_reviewed" class="full-row">关系核查理由<textarea v-model="item.relation_review_reason" rows="3" maxlength="2000" @input="changed" /></label>
-              <label v-if="item.review_required" class="full-row check-line"><input type="checkbox" @change="item.review_required=false;changed()">已复核范围、图谱或权限变化</label>
-              <label v-if="['broader','narrower'].includes(item.relation)" class="full-row check-line"><input type="checkbox" v-model="item.variant_selected" @change="changed">明确选择独立扩展／聚焦变体（不改变主检索组）</label>
+              <p v-if="item.conflict" class="full-row warning">这个词可能有多种含义，或不同来源对它的解释不一致。请核对它与关键词的关系。</p>
+              <label v-if="item.conflict" class="full-row check-line"><input type="checkbox" v-model="item.relation_reviewed" @change="changed">我已核对这个词与关键词的关系</label>
+              <label v-if="item.conflict&&item.relation_reviewed" class="full-row">说明判断依据<textarea v-model="item.relation_review_reason" rows="3" maxlength="2000" @input="changed" /></label>
+              <label v-if="item.review_required" class="full-row check-line"><input type="checkbox" @change="item.review_required=false;changed()">我已根据最新范围、知识图谱和权限重新检查这个词</label>
+              <label v-if="['broader','narrower'].includes(item.relation)" class="full-row check-line"><input type="checkbox" v-model="item.variant_selected" @change="changed">用这个词单独补查，保留原检索词</label>
             </div>
             <button v-if="derived(group).length>5" @click="expanded[group.keyword]=!expanded[group.keyword]">{{expanded[group.keyword]?'收起':'显示其余 '+(derived(group).length-5)+' 项'}}</button>
           </section>
-          <button v-if="!readonly" @click="addCandidate">添加人工候选词</button>
+          <button v-if="!readonly" @click="addCandidate">自行添加检索词</button>
         </article>
         <article class="card entry-card">
-          <div class="review-title"><h3>矛盾与人工语义核查</h3><button v-if="!readonly" @click="addConflict">记录一项矛盾</button></div>
+          <div class="review-title"><h3>核对研究范围和检索词</h3><button v-if="!readonly" @click="addConflict">记录一处冲突</button></div>
           <div v-for="item in details.conflicts" :key="item.id" class="entry-grid">
-            <label>矛盾说明<textarea rows="4" v-model="item.description" :readonly="data.scope.details.conflicts.some(old=>old.id===item.id)" @input="changed"></textarea></label>
-            <label>解决说明<textarea rows="4" v-model="item.resolution" @input="changed"></textarea></label>
+            <label>哪里有冲突？<textarea rows="4" v-model="item.description" :readonly="data.scope.details.conflicts.some(old=>old.id===item.id)" @input="changed"></textarea></label>
+            <label>如何处理？<textarea rows="4" v-model="item.resolution" @input="changed"></textarea></label>
           </div>
-          <label>人工核查结论（确认时必填）
-            <textarea rows="4" v-model="details.semantic_review" placeholder="说明日期、纳排条件与候选词的核查结果，以及仍需核查的问题" @input="changed"></textarea>
+          <label>核对结果（确认范围时必填）
+            <textarea rows="4" v-model="details.semantic_review" placeholder="例如，日期和筛选条件一致，已核对检索词的含义。" @input="changed"></textarea>
           </label>
         </article>
       </fieldset>
-      <div class="sticky-actions"><span>范围 V{{data.scope.version}} · {{data.scope.status==='confirmed'?'已确认，历史内容不可改写':'草稿'}}</span><template v-if="project.role!=='reviewer'"><button v-if="data.scope.status==='confirmed'" :disabled="busy" @click="command('edit')">创建后续草稿</button><template v-else><button :disabled="busy" @click="command('save')">保存草稿</button><button class="primary" :disabled="busy" @click="command('confirm')">明确确认并冻结版本</button></template></template></div>
+      <div class="sticky-actions"><span>范围 V{{data.scope.version}} · {{data.scope.status==='confirmed'?'已确认，修改请新建草稿':'草稿'}}</span><template v-if="project.role!=='reviewer'"><button v-if="data.scope.status==='confirmed'" :disabled="busy" @click="command('edit')">新建草稿并修改</button><template v-else><button :disabled="busy" @click="command('save')">保存草稿</button><button class="primary" :disabled="busy" @click="command('confirm')">确认研究范围</button></template></template></div>
       <FeedbackPanel v-if="data.scope.status==='confirmed'" :project="project" :scope-id="data.scope.id" @saved="emit('saved',$event);load(false)" />
     </template>
     </details>
-    <p v-if="error" role="alert">{{error.message}}</p>
+
     <slot />
     <details v-if="data?.history?.length" class="history">
       <summary>服务器版本历史（{{data.history.length}}）</summary>
@@ -198,10 +206,11 @@ function changeKeywords(event){data.value.scope.core_keywords=event.target.value
           </template>
         </dl>
         <p v-for="item in version.details.candidates" :key="item.id">
-          {{item.term}} · {{relationLabels[item.relation]}} · {{({accepted:'接受',pending:'待处理',rejected:'拒绝',replaced:'替换为 '+item.replacement})[item.decision]}}
+          {{item.term}} · {{relationLabels[item.relation]}} · {{({accepted:'使用',pending:'待选择',rejected:'不使用',replaced:'替换为 '+item.replacement})[item.decision]}}
         </p>
-        <p v-if="version.details.semantic_review">核查：{{version.details.semantic_review}}</p>
-        <details><summary>查看候选词原始记录</summary><pre>{{version.details.candidates}}</pre></details>
+        <p v-if="version.details.semantic_review">核对结果：{{version.details.semantic_review}}</p>
+        <details><summary>查看检索词来源</summary>
+          <p v-for="item in version.details.candidates" :key="item.id">{{item.term}} · {{sourceLabels[item.source]}} · 对应关键词 {{item.parent_keyword}}<span v-if="item.source_position"> · {{item.source_position}}</span></p></details>
       </details>
     </details>
   </div>
@@ -245,7 +254,6 @@ function changeKeywords(event){data.value.scope.core_keywords=event.target.value
 .history details{margin:8px 0 0 12px}
 .history dl{display:grid;grid-template-columns:auto minmax(0,1fr);gap:4px 12px}
 .history dd,.history p{margin:0}
-.history pre{white-space:pre-wrap;overflow-wrap:anywhere}
 .boundary-card{container-type:inline-size;min-width:0;padding:16px}
 .boundary-card h3,.boundary-card h4,.boundary-card label{margin:0}
 .boundary-card h4{font-size:14px;line-height:30px}

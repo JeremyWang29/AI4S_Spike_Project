@@ -16,7 +16,7 @@ export function validateProject(input){
   const errors={}
   if(!String(input.name||'').trim()) errors.name='请输入项目名称'
   if(!String(input.direction||'').trim()) errors.direction='请输入研究方向'
-  if(normalizeKeywords(input.core_keywords).length===0) errors.core_keywords='至少输入一个有效关键词'
+  if(normalizeKeywords(input.core_keywords).length===0) errors.core_keywords='请至少填写一个关键词'
   return {valid:Object.keys(errors).length===0,errors,keywords:normalizeKeywords(input.core_keywords)}
 }
 
@@ -56,21 +56,21 @@ export function evaluateGate(input){
   const rates=['tuningRecall','tuningPrecision','independentRecall','independentPrecision']
   const countValues=Object.fromEntries(counts.map(key=>[key,Number(input[key])]))
   const rateValues=Object.fromEntries(rates.map(key=>[key,Number(input[key])]))
-  if(counts.some(key=>!Number.isInteger(countValues[key])||countValues[key]<0)) blockers.push('Gold数量必须是非负整数')
-  if(rates.some(key=>!Number.isFinite(rateValues[key])||rateValues[key]<0||rateValues[key]>1)) blockers.push('查全率和查准率必须为0至1的有限数')
-  if(countValues.validGold!==countValues.positiveGold+countValues.negativeGold) blockers.push('Gold正负例之和必须等于有效Gold')
-  if(countValues.validGold<50) blockers.push('有效Gold不足50条')
-  if(countValues.positiveGold<=0) blockers.push('Gold正例分母无效')
-  if(countValues.negativeGold<=0) blockers.push('缺少Gold负例回归集')
-  if(countValues.unknownCount!==0) blockers.push('unknown必须为0')
+  if(counts.some(key=>!Number.isInteger(countValues[key])||countValues[key]<0)) blockers.push('文献数量请填写零或正整数')
+  if(rates.some(key=>!Number.isFinite(rateValues[key])||rateValues[key]<0||rateValues[key]>1)) blockers.push('查全率和查准率请填 0 到 1 之间的数字，例如 0.85 表示 85%')
+  if(countValues.validGold!==countValues.positiveGold+countValues.negativeGold) blockers.push('相关和不相关的文献数量相加，应等于已判定的总数')
+  if(countValues.validGold<50) blockers.push('请至少准备 50 篇已判定是否相关的文献')
+  if(countValues.positiveGold<=0) blockers.push('请至少标出一篇相关文献，才能计算查全率')
+  if(countValues.negativeGold<=0) blockers.push('请至少标出一篇不相关的文献，检查是否误检')
+  if(countValues.unknownCount!==0) blockers.push('请先判断所有待确认的文献是否相关')
   for(const stage of ['tuning','independent']){
-    if(rateValues[`${stage}Recall`]<.85) blockers.push(`${stage==='tuning'?'调优':'独立验收'}查全率不足85%`)
-    if(rateValues[`${stage}Precision`]<.85) blockers.push(`${stage==='tuning'?'调优':'独立验收'}查准率不足85%`)
+    if(rateValues[`${stage}Recall`]<.85) blockers.push(`${stage==='tuning'?'调整检索式时的':'独立验证时的'}查全率低于 85%`)
+    if(rateValues[`${stage}Precision`]<.85) blockers.push(`${stage==='tuning'?'调整检索式时的':'独立验证时的'}查准率低于 85%`)
   }
-  if(input.packageExposed) blockers.push('独立验收包已暴露，必须新建独立包')
+  if(input.packageExposed) blockers.push('验证用的文献已提前查看，请另选一批文献重新验证')
   const checks=input.checks||{}
   const requiredChecks=['rules','syntax','semantic','execution','return','quality']
-  if(!requiredChecks.every(key=>checks[key]===true)) blockers.push('六类检查尚未全部通过')
+  if(!requiredChecks.every(key=>checks[key]===true)) blockers.push('请完成下面六项检查')
   return {validated:blockers.length===0,blockers}
 }
 
@@ -92,14 +92,14 @@ export function initialPreview(project){
   return {
     schema:PREVIEW_SCHEMA, projectId:project.id, stepStates:{...stepStates}, activeStep:project.demo?5:1,
     scope,
-    suggestions:[{id:'kg-1',term:'脂质过氧化',source:'示例图谱候选',decision:'accepted'},{id:'ai-1',term:'SLC7A11',source:'示例AI候选',decision:project.demo?'accepted':'pending'},{id:'kg-2',term:'GPX4',source:'示例图谱候选',decision:'accepted'}],
+    suggestions:[{id:'kg-1',term:'脂质过氧化',source:'知识图谱建议（示例）',decision:'accepted'},{id:'ai-1',term:'SLC7A11',source:'AI 建议（示例）',decision:project.demo?'accepted':'pending'},{id:'kg-2',term:'GPX4',source:'知识图谱建议（示例）',decision:'accepted'}],
     selectedPlatforms:project.demo?queryIds:[], queries:Object.fromEntries(queryIds.map(id=>[id,generateQuery(id,project.core_keywords)])), queryDirty:false,
     execution:{status:project.demo?'partial':'not_started',executedQuery:'',executedAt:'',hits:project.demo?1264:0,exported:project.demo?800:0,sort:project.demo?'相关性':'',filters:project.demo?'2020—2026；Article/Patent':'',truncated:Boolean(project.demo),file:null},
-    seeds:{highlyCited:10,latestQ1:10,deduped:18,shortfall:'两篇同时属于高被引与一区最新，保留双标签。',concepts:['ferroptosis','脂质过氧化','GPX4','SLC7A11'],relations:6},
+    seeds:{highlyCited:10,latestQ1:10,deduped:18,shortfall:'有两篇文献同时符合两项条件，合并后只计一次。',concepts:['ferroptosis','脂质过氧化','GPX4','SLC7A11'],relations:6},
     evaluation:{validGold:50,positiveGold:34,negativeGold:16,unknownCount:0,tuningRecall:.91,tuningPrecision:.88,independentRecall:.86,independentPrecision:.8496,packageExposed:false,checks:{rules:true,syntax:true,semantic:true,execution:true,return:true,quality:false}},
     stopDecision:null,stopReason:'',corpusFrozen:false,corpusChecks:{inclusion:false,dedupe:false},history:[],
     corpus:{platformHits:1264,imported:800,deduped:742,included:618,analyzable:590},
-    capabilities:[{name:'描述性统计',status:'enabled',connection:'尚未执行分析'},{name:'关键词共现',status:'exploratory_only',connection:'示例字段覆盖判定'},{name:'引文网络',status:'blocked',connection:'缺少真实CitationEdge'},{name:'PDF机制提取',status:'blocked',connection:'部分全文不允许外发'}]
+    capabilities:[{name:'描述性统计',status:'enabled',connection:'尚未执行分析'},{name:'关键词共现',status:'exploratory_only',connection:'示例中只有部分文献提供了关键词'},{name:'引文网络',status:'blocked',connection:'缺少文献之间的引用记录'},{name:'PDF机制提取',status:'blocked',connection:'部分全文没有授权发送给外部服务'}]
   }
 }
 

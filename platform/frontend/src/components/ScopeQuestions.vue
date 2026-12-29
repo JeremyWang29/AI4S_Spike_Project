@@ -65,16 +65,16 @@ watch(() => props.fields, fields => {
     <p>{{questions[index][1]}}</p>
     <ul v-if="references(key).length">
       <li v-for="(row,i) in references(key)" :key="i">
-        分面参考：{{row.label}}（{{row.source.source==='user'?'人工定义':row.source.source==='graph'?'图谱':'领域模板'}}）
+        可参考的角度：{{row.label}}（{{row.source.source==='user'?'自行添加':row.source.source==='graph'?'知识图谱':'领域模板'}}）
       </li>
     </ul>
-    <p v-if="key==='mechanism'">请将尚未证实的机制作为待核查假设。</p>
+    <p v-if="key==='mechanism'">如果机制还没有得到证实，请按假设填写。</p>
     <template v-if="options">
       <p v-if="options.question">{{options.question}}</p>
       <label class="option" v-for="option in options.options" :key="option.id">
         <input type="checkbox" :disabled="readonly" :checked="answer.selected?.includes(option.id)"
           @change="emit('select',key,option,$event.target.checked)">
-        {{option.text}}<small>理由：{{option.reason}} · 来源：本项目模型建议</small>
+        {{option.text}}<small>理由：{{option.reason}} · 来源：AI 建议</small>
       </label>
     </template>
     <label>{{labels[key]}}的回答
@@ -82,10 +82,10 @@ watch(() => props.fields, fields => {
         @input="update($event.target.value)" />
     </label>
     <label class="check-line" v-if="answer.review_required && !readonly">
-      <input type="checkbox" @change="answer.review_required=false;emit('changed')">已复核上一版本答案
+      <input type="checkbox" @change="answer.review_required=false;emit('changed')">我已核对上次的回答
     </label>
-    <p v-if="answer.status==='not_applicable'">此项已标记为不适用。</p>
-    <p v-else-if="answer.status==='exploratory'">此项留待后续补充。</p>
+    <p v-if="answer.status==='not_applicable'">这道题不适用于本研究。</p>
+    <p v-else-if="answer.status==='exploratory'">你可以稍后补充这道题。</p>
     <div class="actions">
       <button type="button" :disabled="index===0" @click="move(index-1)">上一题</button>
       <button v-if="!readonly && !filled" type="button" @click="answer.status=answer.status==='not_applicable'?'unanswered':'not_applicable';emit('changed')">
@@ -95,7 +95,7 @@ watch(() => props.fields, fields => {
       <button v-else-if="!readonly && !filled && (!last || answer.status==='unanswered')" type="button" @click="defer">
         {{answer.status==='unanswered'?'稍后补充':'下一题'}}
       </button>
-      <span v-if="last">已到最后一题</span>
+      <span v-if="last">最后一题</span>
     </div>
   </article>
 </template>
