@@ -5,24 +5,19 @@ const props = defineProps({
   fields: {type: Object, required: true},
   labels: {type: Object, required: true},
   references: {type: Function, required: true},
+  guidance: {type: Object, required: true},
   suggestions: Object,
   readonly: Boolean,
 })
 const emit = defineEmits(['changed', 'select'])
-const questions = [
-  ['object', '你主要研究什么对象？'],
-  ['mechanism', '你希望核查哪种机制？'],
-  ['method', '你关注什么方法或干预？'],
-  ['outcome', '你最关心什么结果？'],
-  ['context', '研究涉及哪些场景或人群？'],
-]
+const questions = ['object', 'mechanism', 'method', 'outcome', 'context']
 const index = ref(0)
 const heading = ref(null)
-const key = computed(() => questions[index.value][0])
+const key = computed(() => questions[index.value])
 const answer = computed(() => props.fields[key.value])
 const options = computed(() => props.suggestions?.result?.fields?.[key.value])
 const filled = computed(() => answer.value.status === 'answered' && Boolean(answer.value.text?.trim()))
-const complete = computed(() => questions.filter(([name]) => props.fields[name].status === 'answered' &&
+const complete = computed(() => questions.filter(name => props.fields[name].status === 'answered' &&
   props.fields[name].text?.trim()).length)
 const last = computed(() => index.value === questions.length - 1)
 
@@ -51,7 +46,7 @@ function defer() {
 }
 
 watch(() => props.fields, fields => {
-  const next = questions.findIndex(([name]) => fields[name].status === 'unanswered')
+  const next = questions.findIndex(name => fields[name].status === 'unanswered')
   index.value = next < 0 ? 0 : next
 }, {immediate: true})
 </script>
@@ -62,7 +57,7 @@ watch(() => props.fields, fields => {
       <h3 ref="heading" tabindex="-1">{{labels[key]}}</h3>
       <div class="progress" aria-live="polite">第 {{index + 1}} / {{questions.length}} 题 · 已填写 {{complete}} 项</div>
     </header>
-    <p>{{questions[index][1]}}</p>
+    <p>{{guidance.prompts[key]}}</p>
     <ul v-if="references(key).length">
       <li v-for="(row,i) in references(key)" :key="i">
         可参考的角度：{{row.label}}（{{row.source.source==='user'?'自行添加':row.source.source==='graph'?'知识图谱':'领域模板'}}）
@@ -78,7 +73,7 @@ watch(() => props.fields, fields => {
       </label>
     </template>
     <label>{{labels[key]}}的回答
-      <textarea :key="key" :value="answer.text" :readonly="readonly" maxlength="2000" rows="3" placeholder="填写答案，或稍后补充"
+      <textarea :key="key" :value="answer.text" :readonly="readonly" maxlength="2000" rows="3" :placeholder="key==='object'?guidance.object:'填写答案，或稍后补充'"
         @input="update($event.target.value)" />
     </label>
     <label class="check-line" v-if="answer.review_required && !readonly">

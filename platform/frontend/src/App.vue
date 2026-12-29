@@ -123,7 +123,9 @@ const percent=value=>{
                 <SearchPlanDraft :key="'plan-'+selected.id+'-'+facetRefresh" :project="selected"
                   :needs-save="needsSave" :can-prepare="canPrepare" :scope-busy="busy" :prepare="prepare"/>
               </template>
-              <FacetDecisionPanel :key="'facets-'+selected.id" :project="selected" @confirmed="facetRefresh++"/>
+              <template #default="{project,setDomains}">
+                <FacetDecisionPanel :key="'facets-'+selected.id" :project="project" @domains="setDomains" @confirmed="facetRefresh++"/>
+              </template>
 
             </ScopePanel>
           </div>
@@ -149,7 +151,7 @@ const percent=value=>{
 
           <div v-else-if="currentStep.id==='seeds'" class="panel-stack">
             <div class="metric-grid"><article class="metric"><PreviewBadge/><span>被引用次数最多的文献</span><b>{{preview.seeds.highlyCited}}</b><small>需核对引用数据的来源和日期</small></article><article class="metric"><PreviewBadge/><span>一区期刊最新文献</span><b>{{preview.seeds.latestQ1}}</b><small>需核对期刊分区标准和年份</small></article><article class="metric"><PreviewBadge/><span>去重后记录</span><b>{{preview.seeds.deduped}}</b><small>同时符合两项条件的文献只计一次</small></article></div>
-            <article class="card"><h3>选出的文献与关键词</h3><p>{{preview.seeds.shortfall}}</p><div class="knowledge-preview"><div><h4>关键词及相关术语</h4><div class="tag-row"><span v-for="term in preview.seeds.concepts" :key="term" class="tag accepted">{{term}}</span></div></div><div class="mini-graph" aria-label="基础知识关系示意"><span>铁死亡</span><i>脂质过氧化</i><b>GPX4</b><em>SLC7A11</em></div></div><PreviewBadge label="示例术语和关系，未调用知识图谱或 AI"/></article>
+            <article class="card"><h3>选出的文献与关键词</h3><p>{{preview.seeds.shortfall}}</p><div class="knowledge-preview"><div><h4>关键词及相关术语</h4><div class="tag-row"><span v-for="term in preview.seeds.concepts" :key="term" class="tag accepted">{{term}}</span></div></div><div v-if="selected.demo" class="mini-graph" aria-label="基础知识关系示意"><span>铁死亡</span><i>脂质过氧化</i><b>GPX4</b><em>SLC7A11</em></div><p v-else>这里只列出项目关键词。请根据实际文献核对术语和关系。</p></div><PreviewBadge v-if="selected.demo" label="示例术语和关系，未调用知识图谱或 AI"/></article>
             <div class="sticky-actions"><span>这些文献用于寻找检索词，不能代表整个领域。</span><button class="primary" @click="confirmSeeds">确认示例文献和术语 →</button></div>
           </div>
 

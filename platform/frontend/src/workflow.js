@@ -95,7 +95,7 @@ export function initialPreview(project){
     suggestions:[{id:'kg-1',term:'脂质过氧化',source:'知识图谱建议（示例）',decision:'accepted'},{id:'ai-1',term:'SLC7A11',source:'AI 建议（示例）',decision:project.demo?'accepted':'pending'},{id:'kg-2',term:'GPX4',source:'知识图谱建议（示例）',decision:'accepted'}],
     selectedPlatforms:project.demo?queryIds:[], queries:Object.fromEntries(queryIds.map(id=>[id,generateQuery(id,project.core_keywords)])), queryDirty:false,
     execution:{status:project.demo?'partial':'not_started',executedQuery:'',executedAt:'',hits:project.demo?1264:0,exported:project.demo?800:0,sort:project.demo?'相关性':'',filters:project.demo?'2020—2026；Article/Patent':'',truncated:Boolean(project.demo),file:null},
-    seeds:{highlyCited:10,latestQ1:10,deduped:18,shortfall:'有两篇文献同时符合两项条件，合并后只计一次。',concepts:['ferroptosis','脂质过氧化','GPX4','SLC7A11'],relations:6},
+    seeds:{highlyCited:10,latestQ1:10,deduped:18,shortfall:'有两篇文献同时符合两项条件，合并后只计一次。',concepts:project.demo?['ferroptosis','脂质过氧化','GPX4','SLC7A11']:project.core_keywords,relations:project.demo?6:0},
     evaluation:{validGold:50,positiveGold:34,negativeGold:16,unknownCount:0,tuningRecall:.91,tuningPrecision:.88,independentRecall:.86,independentPrecision:.8496,packageExposed:false,checks:{rules:true,syntax:true,semantic:true,execution:true,return:true,quality:false}},
     stopDecision:null,stopReason:'',corpusFrozen:false,corpusChecks:{inclusion:false,dedupe:false},history:[],
     corpus:{platformHits:1264,imported:800,deduped:742,included:618,analyzable:590},

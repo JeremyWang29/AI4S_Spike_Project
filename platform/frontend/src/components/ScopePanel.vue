@@ -4,6 +4,7 @@ import {api} from '../api.js'
 import {scopeController} from '../m0Controllers.js'
 import ScopeQuestions from './ScopeQuestions.vue'
 import FeedbackPanel from './FeedbackPanel.vue'
+import {projectGuidance} from '../projectGuidance.js'
 const props=defineProps({project:{type:Object,required:true},drafts:{type:Object,required:true},facetRefresh:Number})
 const emit=defineEmits(['saved'])
 const controller=scopeController({api,project:()=>props.project,emit,drafts:props.drafts})
@@ -12,6 +13,14 @@ const labels={object:'研究对象',mechanism:'核心机制',method:'方法／�
 const readonly=computed(()=>props.project.role==='reviewer'||data.value?.scope?.status==='confirmed')
 const core=ref(''),question=ref(''),checked=ref([])
 const confirmation=computed(()=>data.value?.draft_confirmation)
+const suggestedDomains=ref([])
+const currentProject=computed(()=>({...props.project,core_keywords:data.value?.scope.core_keywords??props.project.core_keywords}))
+const guidance=computed(()=>{
+  const context=data.value?.facet_context
+  const domains=suggestedDomains.value.length ? suggestedDomains.value
+    : context?.applicability==='current' ? context.templates.map(row=>row.domain_code) : []
+  return projectGuidance(currentProject.value,domains)
+})
 const originalInputs=ref(null)
 const mainEdited=computed(()=>!!originalInputs.value &&
   (core.value!==originalInputs.value.core_object||question.value!==originalInputs.value.main_question))
@@ -103,7 +112,7 @@ function changeKeywords(event){data.value.scope.core_keywords=event.target.value
       <p v-if="confirmation" role="status">对象与问题 V{{confirmation.version}} · {{needsSave?'有未保存的修改':confirmation.applicability==='current'?'已确认':'请重新确认'}} </p>
       <p v-if="confirmation?.changes.length">变化项：{{[...new Set(confirmation.changes.map(key=>changeLabels[key]||'项目内容'))].join('、')}}。上次确认：{{confirmation.core_object}} · {{confirmation.main_question}}</p>
       <fieldset class="entry-grid main-question" :disabled="busy||project.role==='reviewer'">
-        <label>核心研究对象<input v-model="core" maxlength="240" placeholder="例如：食管鳞癌"></label>
+        <label>核心研究对象<input v-model="core" maxlength="240" :placeholder="guidance.object"></label>
         <label>这次想回答的问题<textarea rows="3" v-model="question" maxlength="2000"></textarea></label>
         <p>确认这两项后，可在下方生成检索草稿。其他问题和检索词可以稍后补充。</p>
         <button class="primary" :disabled="!core.trim()||!question.trim()||dirty||data.facet_context?.applicability==='needs_revalidation'"
@@ -138,7 +147,7 @@ function changeKeywords(event){data.value.scope.core_keywords=event.target.value
           <small v-if="!readonly">用逗号或换行分隔。修改后先保存草稿，再检查之前选过的词。</small>
         </article>
       </fieldset>
-      <ScopeQuestions v-if="details.schema_version===2" :fields="details.research_fields" :labels="labels" :references="facetReferences"
+      <ScopeQuestions v-if="details.schema_version===2" :fields="details.research_fields" :labels="labels" :references="facetReferences" :guidance="guidance"
             :suggestions="suggestions" :readonly="readonly||busy" @changed="changed" @select="selectOption"/>
       <fieldset :disabled="busy||readonly" class="scope-fields">
         <template v-if="details.schema_version===2">
@@ -228,7 +237,7 @@ function changeKeywords(event){data.value.scope.core_keywords=event.target.value
     </template>
     </details>
 
-    <slot />
+    <slot :project="currentProject" :set-domains="domains=>suggestedDomains=domains"/>
     <details v-if="data?.scope?.status==='confirmed'" class="card">
       <summary>已有检索结果？导入记录并调整筛选条件</summary>
       <FeedbackPanel :key="data.scope.id" :project="project" :scope-id="data.scope.id" @saved="emit('saved',$event);load(false)" />
