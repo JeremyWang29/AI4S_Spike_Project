@@ -1,5 +1,11 @@
 import {ref} from 'vue'
 
+export function taskScopeLabel(task, blocks){
+  const hasDisease = blocks.some(block=>block.facet_type==='disease')
+  if(task.output_partition==='target_disease_main')return hasDisease?'以目标疾病为主':'主要检索'
+  return hasDisease?'补充检索（不限于目标疾病）':'补充检索'
+}
+
 export function searchPlanController({api,project}){
 const plans=ref([]),inputs=ref(null),error=ref(null),busy=ref(false),title=ref('')
 let generation=0,attempt=null

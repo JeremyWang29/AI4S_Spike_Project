@@ -1,6 +1,13 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {searchPlanController} from '../src/searchPlanController.js'
+import {searchPlanController,taskScopeLabel} from '../src/searchPlanController.js'
+test('supplementary search mentions disease only when a disease block exists',()=>{
+ const task={output_partition:'cross_disease_supplement'}
+ const ceramic=[{label:'陶瓷刀片',facet_type:'unresolved'},{label:'切削加工',facet_type:'unresolved'}]
+ assert.equal(taskScopeLabel(task,ceramic),'补充检索')
+ const oncology=[{label:'食管鳞癌',facet_type:'disease'},{label:'铁死亡',facet_type:'mechanism'}]
+ assert.equal(taskScopeLabel(task,oncology),'补充检索（不限于目标疾病）')
+})
 const deferred=()=>{let resolve;const promise=new Promise(r=>resolve=r);return {promise,resolve}}
 const response=items=>({items,inputs:{scope_ref:{id:'scope'},concept_ref:{id:'concept'}},blocker:null})
 test('plan retry reuses key and reads current applicability after receipt replay',async()=>{

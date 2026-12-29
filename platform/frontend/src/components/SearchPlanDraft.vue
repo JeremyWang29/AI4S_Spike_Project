@@ -1,6 +1,6 @@
 <script setup>
 import {watch,onBeforeUnmount,ref,nextTick} from 'vue'
-import {searchPlanController} from '../searchPlanController.js'
+import {searchPlanController,taskScopeLabel} from '../searchPlanController.js'
 import {api} from '../api.js'
 const props=defineProps({project:{type:Object,required:true},needsSave:Boolean,canPrepare:Boolean,scopeBusy:Boolean,prepare:Function})
 const {plans,inputs,error,busy,title,load,create,reset,dispose}=searchPlanController({api,project:()=>props.project})
@@ -12,7 +12,7 @@ const purposes={
   '核心实体与目标疾病定位':'查找研究对象与目标疾病的关联',
   '高度重合线索（不代表机制成立）':'查找同时涉及多个主题的研究',
   '已确认扩展／聚焦变体':'用范围更广或更窄的词补查',
-  '跨疾病机制配对补查':'在其他疾病中补查两者的关系'
+  '跨疾病机制配对补查':'补查两者之间的关系'
 }
 
 function sourceLabel(source){
@@ -124,7 +124,13 @@ onBeforeUnmount(dispose)
       </div>
       <h4>每次检索要用哪些词组？</h4>
       <p>“且”表示每组都要匹配，“或”表示至少匹配一组。</p>
-      <ul class="tasks"><li v-for="task in plan.tasks" :key="task.task_key"><b>{{task.task_key}} · {{purposes[task.purpose]||task.purpose}}</b><p class="logic">{{logic(task.logical_ast,plan.blocks)}} · {{task.output_partition==='target_disease_main'?'以目标疾病为主':'可补查其他疾病'}}</p><p v-if="task.expansion_conditions.length">{{task.expansion_conditions.map(condition=>condition.replace('父关键词：','原关键词：').replace('首批结果回传后确认机制补查需求','导入首批结果后，再决定是否补查机制。')).join('；')}}</p></li></ul>
+      <ul class="tasks">
+        <li v-for="task in plan.tasks" :key="task.task_key">
+          <b>{{task.task_key}} · {{purposes[task.purpose]||task.purpose}}</b>
+          <p class="logic">{{logic(task.logical_ast,plan.blocks)}} · {{taskScopeLabel(task,plan.blocks)}}</p>
+          <p v-if="task.expansion_conditions.length">{{task.expansion_conditions.map(condition=>condition.replace('父关键词：','原关键词：').replace('首批结果回传后确认机制补查需求','导入首批结果后，再决定是否补查机制。')).join('；')}}</p>
+        </li>
+      </ul>
       <div v-for="task in plan.tasks" :key="task.task_key">
         <template v-if="plan.task_reviews?.[task.task_key]?.questions.length">
           <h4>{{task.task_key}} · {{plan.task_reviews[task.task_key].blocked?'请核对以下问题':'已记录回答'}}</h4>
