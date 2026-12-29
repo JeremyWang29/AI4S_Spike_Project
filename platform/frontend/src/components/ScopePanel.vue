@@ -94,11 +94,25 @@ function changeKeywords(event){data.value.scope.core_keywords=event.target.value
             :suggestions="suggestions" :readonly="readonly||busy" @changed="changed" @select="selectOption"/>
       <fieldset :disabled="busy||readonly" class="scope-fields">
         <template v-if="details.schema_version===2">
-          <article class="card"><h3>时间与类型边界</h3><p>默认不限；自定义起止日期包含当日。文献按发表日期；未知日期或日期精度不足的记录需要人工核对。</p>
-            <label>起始日期<input type="date" :value="details.boundary.start||''" @input="details.boundary.start=$event.target.value||null;changed()"></label><label>结束日期<input type="date" :value="details.boundary.end||''" @input="details.boundary.end=$event.target.value||null;changed()"></label>
-            <button @click="details.boundary.start=null;details.boundary.end=null;changed()">日期不限</button>
-            <label>专利日期依据<select v-model="details.boundary.patent_date" @change="changed"><option value="publication">公开日期</option><option value="application">申请日期</option></select></label>
-            <div v-for="(choices,key) in options" :key="key"><h4>{{({languages:'语言',literature_types:'文献类型',patent_types:'专利类型'})[key]}}</h4><label v-for="(label,value) in choices" :key="value"><input type="checkbox" :checked="details.boundary[key].includes(value)" @change="toggleBoundary(key,value,$event.target.checked)">{{label}}</label></div>
+          <article class="card boundary-card">
+            <h3>时间与类型边界</h3>
+            <div class="date-controls">
+              <label>起始日期<input type="date" :value="details.boundary.start||''" @input="details.boundary.start=$event.target.value||null;changed()"></label>
+              <label>结束日期<input type="date" :value="details.boundary.end||''" @input="details.boundary.end=$event.target.value||null;changed()"></label>
+              <button type="button" @click="details.boundary.start=null;details.boundary.end=null;changed()">日期不限</button>
+              <label>专利日期依据<select v-model="details.boundary.patent_date" @change="changed">
+                <option value="publication">公开日期</option><option value="application">申请日期</option>
+              </select></label>
+            </div>
+            <p>默认不限，含起止当天。文献按发表日期筛选，日期缺失或精度不足时需人工核对。</p>
+            <div v-for="(choices,key) in options" :key="key" class="boundary-group">
+              <h4>{{({languages:'语言',literature_types:'文献类型',patent_types:'专利类型'})[key]}}</h4>
+              <div class="boundary-options">
+                <label v-for="(label,value) in choices" :key="value">
+                  <input type="checkbox" :checked="details.boundary[key].includes(value)" @change="toggleBoundary(key,value,$event.target.checked)">{{label}}
+                </label>
+              </div>
+            </div>
             <div v-if="details.legacy_boundary"><p>历史边界：{{details.legacy_boundary}}</p><label><input type="checkbox" v-model="details.legacy_boundary_reviewed" @change="changed">已核对历史文字与当前边界，无意外缩窄</label></div>
           </article>
           <article class="card"><h3>其他说明（首轮纳排可留空）</h3><label v-for="field in ['include','exclude','resources']" :key="field">{{labels[field]}}<input v-model="details.answers[field]" maxlength="2000" @input="changed"></label></article>
@@ -115,4 +129,35 @@ function changeKeywords(event){data.value.scope.core_keywords=event.target.value
     <p v-if="error" role="alert">{{error.message}}</p>
   </div>
 </template>
-<style scoped>.scope-fields{border:0;padding:0;margin:0;display:grid;gap:16px;min-width:0}.scope-candidate{display:grid;gap:8px;border-bottom:1px solid #ddd;padding:12px 0}select{max-width:100%;padding:8px}dd{overflow-wrap:anywhere}button{white-space:normal}</style>
+<style scoped>
+.scope-fields{border:0;padding:0;margin:0;display:grid;gap:16px;min-width:0}
+.scope-candidate{display:grid;gap:8px;border-bottom:1px solid #ddd;padding:12px 0}
+select{max-width:100%;padding:8px}
+dd{overflow-wrap:anywhere}
+button{white-space:normal}
+.boundary-card{container-type:inline-size;min-width:0;padding:16px}
+.boundary-card h3,.boundary-card h4,.boundary-card label{margin:0}
+.boundary-card h4{font-size:14px;line-height:30px}
+.boundary-card p{font-size:13px;margin:6px 0 10px}
+.date-controls{display:flex;flex-wrap:wrap;gap:8px 12px;align-items:end;margin-top:12px}
+.date-controls label{flex:1 1 145px;min-width:0;gap:4px}
+.date-controls input,.date-controls select,.date-controls button{height:36px;padding:6px 9px;font-size:14px}
+.date-controls input{min-width:0}
+.date-controls select{border:1px solid #cbd8d1;border-radius:9px;background:white;color:var(--ink)}
+.boundary-group{display:grid;grid-template-columns:80px minmax(0,1fr);gap:4px 12px;padding:6px 0;border-top:1px solid var(--line)}
+.boundary-options{display:flex;flex-wrap:wrap;gap:2px 14px}
+.boundary-options label{display:flex;align-items:center;gap:5px;min-height:30px;cursor:pointer}
+.boundary-card input[type=checkbox]{width:16px;height:16px;margin:0;accent-color:var(--green)}
+@container (max-width:420px){
+  .boundary-group{grid-template-columns:1fr;gap:0}
+  .date-controls{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));column-gap:8px}
+  .date-controls input{font-size:13px;padding-inline:4px}
+  .date-controls button{order:1}
+  .date-controls label:last-child{grid-column:1}
+  .boundary-options{gap:0 10px}
+  .boundary-group{padding:4px 0}
+}
+@container (max-width:265px){
+  .date-controls{grid-template-columns:1fr}
+}
+</style>
