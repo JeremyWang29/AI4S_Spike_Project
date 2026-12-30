@@ -15,6 +15,7 @@ urlpatterns = [
     path("api/v1/projects/<uuid:project_id>/feedback", feedback.endpoint),
     path("api/v1/projects/<uuid:project_id>/search-plans", retrieval.collection),
     path("api/v1/search-plans/<uuid:plan_id>", retrieval.detail),
+    path("api/v1/search-plans/<uuid:plan_id>/revisions", retrieval.revise),
     path("api/v1/search-plans/<uuid:plan_id>/task-answers", retrieval.task_answer),
     path("api/v1/health", views.health),
     path("api/v1/session/login", identity.session_login),

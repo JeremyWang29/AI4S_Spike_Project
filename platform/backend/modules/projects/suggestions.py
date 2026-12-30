@@ -98,7 +98,7 @@ def validate_output(raw, inputs):
 @api_view(['POST'])
 @permission_classes([IsAuthenticated])
 def recommend(request, project_id):
-    if not isinstance(request.data,dict) or set(request.data)-{'expected_revision','regenerate_key'}: invalid('建议仅接受项目版本，不接受外部上下文')
+    if not isinstance(request.data,dict) or set(request.data)-{'expected_revision','regenerate_key','draft_id'}: invalid('建议仅接受项目版本，不接受外部上下文')
     expected=request.data.get('expected_revision')
     if type(expected) is not int: invalid('缺少项目版本')
     cfg=config()
@@ -117,9 +117,27 @@ def recommend(request, project_id):
         if not confirmation and any(inputs['research_fields'][key]['status'] not in ('answered','not_applicable','exploratory')
                or (inputs['research_fields'][key]['status']=='answered' and not inputs['research_fields'][key]['text'].strip()) for key in FIELDS):
             invalid('请先保存五项研究字段的明确状态')
-        rows=graph_terms_for(project.id,scope.core_keywords)
+        anchors=scope.core_keywords
+        draft_id = None
+        if 'draft_id' in request.data:
+            from modules.retrieval.services import read_plan
+            try:
+                draft_id = uuid.UUID(text(request.data['draft_id'], '草稿编号', 36))
+            except ValueError:
+                invalid('草稿编号无效')
+            draft=read_plan(request.user, draft_id)
+            snapshot=draft['input_snapshot']
+            if not confirmation or draft['project_id']!=str(project.pk) or draft['applicability']!='current' or 'missing' not in snapshot:
+                raise BusinessError('PLAN_CHANGED','请先更新草稿',status=409)
+            anchors=snapshot['anchors']
+            inputs['draft_gaps']=snapshot['missing']
+            inputs['template_hash']=draft['template_hash']
+        rows=graph_terms_for(project.id,anchors)
         model_allowed=bool(project.external_processing_allowed and all(cfg.get(k) for k in ('url','model','key')))
         model_status='AVAILABLE' if model_allowed else ('DENIED' if not project.external_processing_allowed else 'UNCONFIGURED')
+        if 'draft_gaps' in inputs and not inputs['draft_gaps']:
+            model_allowed=False
+            model_status='GRAPH_COVERED'
         policy_receipt=MutationRecord.objects.filter(project=project,action='scope.external_processing').order_by('-created_at','-id').values_list('id',flat=True).first()
         regeneration=text(request.data.get('regenerate_key',''),'显式重新生成标识',80,False)
         signature=fingerprint({'inputs':inputs,'scope_id':str(scope.id),'graph':rows,
@@ -152,7 +170,15 @@ def recommend(request, project_id):
                                                      if field["status"] == "answered"}
                 external_inputs["research_fields"]["object"] = {"status": "answered", "text": confirmation["core_object"]}
                 external_inputs["main_question"] = confirmation["main_question"]
-            generated=validate_output(http_generate({**external_inputs,'graph_context':shareable_graph_context(rows)},cfg),inputs)
+            if 'draft_gaps' in inputs:
+                external_inputs['core_keywords']=inputs['draft_gaps']
+                external_inputs.pop('template_hash')
+                external_inputs.pop('draft_gaps')
+                external_inputs['research_fields']={'object':external_inputs['research_fields']['object']}
+                external_inputs['graph_context']=[]
+            else:
+                external_inputs['graph_context']=shareable_graph_context(rows)
+            generated=validate_output(http_generate(external_inputs,cfg),external_inputs)
             if not confirmation:
                 result['fields']=generated['fields']
             for index, term in enumerate(generated['terms']):
@@ -169,10 +195,17 @@ def recommend(request, project_id):
     with transaction.atomic():
         project=require_project(request.user,project_id,'write',True)
         scope=project.constraints.order_by('-version').first()
-        if (project.revision!=expected or scope.id!=receipt.scope_id or inputs_for(project,scope)!=inputs
-                or graph_terms_for(project.id,scope.core_keywords)!=rows
+        current_inputs = inputs_for(project, scope)
+        if draft_id:
+            current_inputs.update(draft_gaps=inputs['draft_gaps'], template_hash=inputs['template_hash'])
+        if (project.revision!=expected or scope.id!=receipt.scope_id or current_inputs!=inputs
+                or graph_terms_for(project.id,anchors)!=rows
                 or (model_allowed and (not project.external_processing_allowed or config()!=cfg))):
             status='stale'; result={}
+        if draft_id:
+            from modules.retrieval.models import SearchPlan
+            if SearchPlan.objects.filter(plan_id=draft['plan_id'], version__gt=draft['version']).exists():
+                status='stale'; result={}
         receipt.status=status; receipt.result=result; receipt.save(update_fields=('status','result'))
     return JsonResponse(payload(receipt))
 

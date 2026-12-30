@@ -19,6 +19,17 @@ def collection(request, project_id):
     return response
 
 
+@api_view(["POST"])
+@permission_classes([IsAuthenticated])
+def revise(request, plan_id):
+    from .drafts import revise_plan
+    result, replay = revise_plan(request.user, plan_id, request.data, request.headers.get("Idempotency-Key", ""))
+    response = JsonResponse(result, status=201)
+    if replay:
+        response["Idempotent-Replay"] = "true"
+    return response
+
+
 @api_view(["GET"])
 @permission_classes([IsAuthenticated])
 def detail(request, plan_id):

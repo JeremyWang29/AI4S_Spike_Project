@@ -67,6 +67,7 @@ export const api={
     return result
   },
   searchPlan:id=>request(`/api/v1/search-plans/${id}`),
+  reviseSearchPlan:(id,body,key)=>request(`/api/v1/search-plans/${id}/revisions`,{method:'POST',body,idempotencyKey:key}),
   answerTask:(id,body,key)=>request(`/api/v1/search-plans/${id}/task-answers`,{method:'POST',body,idempotencyKey:key}),
   createSearchPlan:(id,input,key)=>request(`/api/v1/projects/${id}/search-plans`,{method:'POST',body:{...input,expected_revision:0},idempotencyKey:key}),
   scopeCommand:(id,input,key)=>request(`/api/v1/projects/${id}/scope`,{method:'POST',body:input,idempotencyKey:key}),

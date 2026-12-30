@@ -84,12 +84,7 @@ function facetReferences(field){
 }
 const relationLabels={original:'原关键词',synonym:'同义词（与原词一起检索）',broader:'上位词（范围更广）',narrower:'下位词（范围更窄）',related:'相关词（单独补查）'}
 const sourceLabels={project_keyword:'项目关键词',graph:'知识图谱',model:'AI 建议',manual:'自行添加'}
-const changeLabels={
-  core_object:'研究对象',main_question:'研究问题',direction:'研究方向',core_keywords:'关键词',
-  answers:'研究范围',pending_fields:'待回答的问题',boundary:'日期、语言或类型',conflicts:'冲突记录',
-  candidates:'检索词',facet_decision_ref:'检索角度',facet_templates:'领域模板',facets:'检索角度',
-  facet_review_required:'检索角度待确认',object_conflict:'研究对象不一致'
-}
+
 const modelStatusLabels={AVAILABLE:'已生成',DENIED:'未获许可',UNCONFIGURED:'暂未接入',FAILED:'生成失败',QUOTA_EXHAUSTED:'额度已用完，仍可使用知识图谱建议'}
 const options={languages:{unlimited:'不限',zh:'中文',en:'英文',ja:'日文',de:'德文',fr:'法文',other:'其他'},literature_types:{unlimited:'不限',article:'研究论文',review:'综述',systematic_review:'系统综述',meta_analysis:'Meta分析',preprint:'预印本',conference:'会议论文',thesis:'学位论文',other:'其他'},patent_types:{unlimited:'不限',invention:'发明',utility_model:'实用新型',design:'外观设计',other:'其他'}}
 function toggleBoundary(key,value,checked){let values=details.value.boundary[key];values=checked?(value==='unlimited'?['unlimited']:[...values.filter(v=>v!=='unlimited'),value]):values.filter(v=>v!==value);details.value.boundary[key]=values.length?values:['unlimited'];changed()}
@@ -109,18 +104,19 @@ function changeKeywords(event){data.value.scope.core_keywords=event.target.value
   <div class="panel-stack scope-workspace">
     <article class="card entry-card" v-if="data?.scope?.status==='draft'">
       <h3>先确定研究对象和问题</h3>
-      <p v-if="confirmation" role="status">对象与问题 V{{confirmation.version}} · {{needsSave?'有未保存的修改':confirmation.applicability==='current'?'已确认':'请重新确认'}} </p>
-      <p v-if="confirmation?.changes.length">变化项：{{[...new Set(confirmation.changes.map(key=>changeLabels[key]||'项目内容'))].join('、')}}。上次确认：{{confirmation.core_object}} · {{confirmation.main_question}}</p>
+
+
       <fieldset class="entry-grid main-question" :disabled="busy||project.role==='reviewer'">
         <label>核心研究对象<input v-model="core" maxlength="240" :placeholder="guidance.object"></label>
         <label>这次想回答的问题<textarea rows="3" v-model="question" maxlength="2000"></textarea></label>
-        <p>确认这两项后，可在下方生成检索草稿。其他问题和检索词可以稍后补充。</p>
-        <button class="primary" :disabled="!core.trim()||!question.trim()||dirty||data.facet_context?.applicability==='needs_revalidation'"
-          @click="command('confirm_draft',{core_object:core,main_question:question})">确认研究对象和问题</button>
+        <p>填好这两项就能生成草稿。其他问题可以稍后补充。</p>
+
+
       </fieldset>
-      <p v-if="dirty">请先保存详细设置中的修改，或在下方选择“保存修改并生成草稿”。</p>
+      <p v-if="dirty">生成草稿时会一起保存详细设置中的修改。</p>
     </article>
-    <slot name="plan" :needs-save="needsSave" :can-prepare="!!canPrepare" :busy="busy||!data" :prepare="preparePlan"/>
+    <slot name="plan" :needs-save="needsSave||(!readonly&&confirmation?.applicability!=='current')"
+      :scope-data="data" :core="core" :question="question" :can-prepare="!!canPrepare" :busy="busy||!data" :prepare="preparePlan"/>
     <p v-if="error" role="alert">{{error.message}} {{error.recovery}}</p>
     <details :open="readonly||dirty||!!error">
     <summary>{{readonly?'查看研究范围和检索词':'详细设置 · 回答五个问题、选择检索词、确认范围'}}</summary>

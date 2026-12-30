@@ -1,0 +1,196 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>AI4S · 检索方案草稿</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#eff3ee;color:#173b34;font:15px/1.6 system-ui}
+header{background:#123f36;color:white;padding:14px 5%;display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap}
+header b{color:#f0d38e;font-size:22px}main{max-width:1060px;margin:auto;padding:18px}
+section,article,details{border:1px solid #d4dfd9;background:white;border-radius:12px;padding:16px;margin:12px 0}
+h1,h2,h3,p{margin:0 0 10px}h1{font-size:24px}h2{font-size:19px}h3{font-size:16px}
+label{display:grid;gap:5px}input,textarea,select,button{font:inherit;color:inherit;border:1px solid #b4c9bf;background:white;border-radius:7px;padding:7px 10px;min-width:0}
+textarea,input:not([type=checkbox]){width:100%}button,summary{cursor:pointer}button:hover{background:#e3f1eb}
+.primary{background:#176151;color:white}.primary:hover{background:#12473c}small{color:#49655f;font-size:13px}
+.row{display:flex;align-items:center;gap:8px;flex-wrap:wrap}.spread{justify-content:space-between}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,315px),1fr));gap:12px}
+article{margin:0;min-width:0;padding:12px}.term{display:grid;grid-template-columns:auto 1fr auto;gap:5px;align-items:center;margin:7px 0}
+.term small{grid-column:2/-1}#notice:not(:empty){background:#fff2d6;padding:10px;border-radius:8px;margin:10px 0}
+#preview{background:#e6f1eb;padding:12px;border-radius:8px;overflow-wrap:anywhere}
+summary{font-weight:600}#status{color:#176151}button:disabled{opacity:.5;cursor:default}
+</style>
+<header><b>AI4S · 检索方案设计预览</b><span>示例数据 · 仅在此页试用 · 不发起真实调用</span>
+<select id="case" aria-label="切换课题"><option>铁死亡介导癌症放疗抵抗</option><option>陶瓷切削刀片</option></select></header>
+<main>
+<section><h2>研究对象和问题</h2>
+<div class="grid"><label>核心研究对象<input id="object"></label><label>这次想回答的问题<textarea id="question" rows="2"></textarea></label></div>
+<div class="row spread"><small>先看图谱建议，缺少的词由 AI 补充。这里模拟两种来源。</small>
+<button class="primary" id="generate">确认并生成检索草稿</button></div></section>
+<div id="notice" role="status"></div>
+<div id="draft" hidden>
+<div class="row spread"><h1>检索方案草稿</h1><button class="primary" id="save">保存修改</button></div>
+<p id="status" role="status"></p><p id="basis"></p>
+<div class="row"><label>检索模板<select id="template"></select></label><button id="switch">预览模板变化</button><button id="add">新增检索角度</button></div>
+<div id="change"></div>
+<section><div class="row spread"><h2>选择检索词</h2><button id="bulk">选用全部同义词</button></div>
+<small>勾选的词才会进入预览。词组内匹配任一词即可。可直接改写词语、角度和关系。</small>
+<div id="groups" class="grid"></div></section>
+<section><h2>检索任务预览</h2><p>调整每组的用途与组间关系。补查项各自成组。</p>
+<div id="preview"></div><p id="pending"></p>
+<small>正式使用前还需确认任务、批次和平台规则。</small></section>
+<details><summary>查看生成依据</summary><p id="source"></p></details>
+<details><summary>历史草稿</summary><div id="history"></div></details>
+</div>
+</main>
+<script>
+const el=id=>document.getElementById(id)
+const cases=[
+  ['癌症患者及肿瘤模型','铁死亡与癌症放疗抵抗之间有什么关系？','医学 · 疾病机制',[
+    ['疾病','癌症','cancer'],['机制','铁死亡','ferroptosis'],['干预','放疗','radiotherapy'],['结局','放疗抵抗','radioresistance'],['敏感性','放疗敏感性','radiosensitivity']]],
+  ['陶瓷切削刀片','烧结工艺如何影响刀片耐磨性和使用寿命？','材料 · 制备与性能 + 机械 · 加工与磨损',[
+    ['刀片','陶瓷切削刀片','ceramic cutting insert'],['制备','烧结','sintering'],['应用','切削加工','machining'],['性能','耐磨性','wear resistance'],['寿命','刀具寿命','tool life'],['磨损','后刀面磨损','flank wear']]]
+]
+let groups=[],history=[],removed=[],timer,confirmed,selected,dirty
+const button=(title,action)=>{const b=document.createElement('button');b.textContent=title;b.onclick=action;return b}
+function reset(){
+  clearTimeout(timer)
+  const [object,question,template]=cases[el('case').selectedIndex]
+  el('object').value=object
+  el('question').value=question
+  el('template').replaceChildren(new Option(template),new Option('通用 · 手动定义'))
+  el('draft').hidden=true
+  el('notice').textContent=''
+  history=[];groups=[];removed=[];confirmed=null;dirty=false
+  el('change').replaceChildren()
+}
+function update(){
+  const main=[],extra=[],missing=[]
+  for(const group of groups){
+    const words=group.words.filter(w=>w.use&&w.text.trim()).map(w=>w.text.trim())
+    if(group.op==='待安排')continue
+    if(!words.length){missing.push(group.name);continue}
+    if(group.op!=='单独补查'&&group.words.some(w=>w.use&&['上位词','下位词','相关词'].includes(w.relation))){
+      missing.push(group.name+'（扩展词请单独补查）');continue
+    }
+    const expr='('+words.join(' OR ')+')'
+    if(group.op==='单独补查')extra.push(expr)
+    else main.push(main.length?'('+main.pop()+' '+group.op+' '+expr+')':expr)
+  }
+  el('preview').replaceChildren()
+  for(const task of [main.join(' '),...extra]){
+    if(!task)continue
+    const p=document.createElement('p');p.textContent=task;el('preview').append(p)
+  }
+  el('pending').textContent=missing.length?'请选择词语或调整用途：'+missing.join('、'):''
+  el('save').disabled=!!missing.length||!main.length||groups.some(g=>!g.name.trim())
+  el('basis').textContent=confirmed.join(' · ')+' ｜ '+groups.map(g=>g.name).join('、')
+  if(dirty)el('status').textContent='有未保存的修改'
+}
+function edit(){dirty=true;el('change').replaceChildren();update()}
+function field(text,caption,change){
+  const input=document.createElement('input')
+  input.value=text;input.setAttribute('aria-label',caption);input.oninput=()=>{change(input.value);edit()}
+  return input
+}
+function render(){
+  el('groups').replaceChildren()
+  groups.forEach((g,index)=>{
+    const card=document.createElement('article'),head=document.createElement('div')
+    head.className='row'
+    const use=document.createElement('select')
+    use.setAttribute('aria-label','组合方式')
+    for(const op of ['AND','OR','单独补查','待安排'])use.add(new Option(op))
+    use.value=g.op;use.onchange=()=>{g.op=use.value;edit()}
+    head.append(use,button('移除角度',()=>{
+      const affected=g.op==='单独补查'?'该补查任务':'主检索组合'
+      if(!confirm('移除“'+g.name+'”会改变'+affected+'。确认移除？'))return
+      removed.push(...g.words.map(w=>w.text));groups.splice(index,1);edit();render()
+    }))
+    card.append(field(g.name,'角度名称',v=>g.name=v),head)
+    for(const w of g.words){
+      const row=document.createElement('div');row.className='term'
+      const checkbox=document.createElement('input');checkbox.type='checkbox';checkbox.checked=w.use
+      checkbox.setAttribute('aria-label','选用'+w.text);checkbox.onchange=()=>{w.use=checkbox.checked;edit()}
+      const meta=document.createElement('small')
+      const relation=document.createElement('select')
+      relation.setAttribute('aria-label','词语关系')
+      for(const type of ['核心词','同义词','上位词','下位词','相关词','自填'])relation.add(new Option(type))
+      relation.value=w.relation
+      relation.onchange=()=>{w.relation=relation.value;w.use=false;checkbox.checked=false;edit()}
+      meta.append(w.source+' · ',relation)
+      row.append(checkbox,field(w.text,'检索词',v=>{removed.push(w.text);w.text=v;w.source='手动修改';meta.firstChild.textContent=w.source+' · '}),
+        button('删除',()=>{removed.push(w.text);g.words.splice(g.words.indexOf(w),1);edit();render()}),meta)
+      card.append(row)
+    }
+    if(g.loading)card.append('正在补充建议…')
+    card.append(button('添加词语',()=>{g.words.push({text:'',source:'手动添加',relation:'自填',use:true});edit();render()}))
+    el('groups').append(card)
+  })
+  update()
+}
+function save(){
+  const time=new Date().toLocaleString('zh-CN')
+  history.unshift({time,groups:structuredClone(groups),confirmed:[...confirmed],selected,removed:[...removed]})
+  dirty=false;el('status').textContent='最后保存 '+time
+  el('source').textContent=selected+' · 示例模板待审核 · 本次依据 '+confirmed.join(' / ')
+  el('history').replaceChildren()
+  for(const old of history.slice(1)){
+    el('history').append(button(old.time+' · '+old.confirmed[1],()=>{
+      clearTimeout(timer);groups=structuredClone(old.groups);confirmed=[...old.confirmed];selected=old.selected
+      removed=[...old.removed];el('template').value=selected
+      groups.forEach(g=>g.loading=false);edit();render();compare()
+    }))
+  }
+  if(history.length===1)el('history').textContent='暂无更早的草稿'
+}
+function compare(){
+  if(!confirmed)return
+  const changes=[]
+  for(const [i,id] of ['object','question'].entries())if(el(id).value!==confirmed[i])changes.push((i?'问题':'研究对象')+'从“'+confirmed[i]+'”改为“'+el(id).value+'”')
+  el('notice').textContent=changes.length?changes.join('，')+'。请重新生成或继续核对原草稿。':''
+}
+el('object').oninput=el('question').oninput=compare
+el('case').onchange=reset
+el('save').onclick=save
+el('add').onclick=()=>{groups.push({name:'新角度',op:'待安排',words:[]});edit();render()}
+el('bulk').onclick=()=>{groups.forEach(g=>g.words.forEach(w=>{if(w.relation==='同义词')w.use=true}));edit();render()}
+el('generate').onclick=()=>{
+  const input=[el('object').value.trim(),el('question').value.trim()]
+  if(input.some(v=>!v)){el('notice').textContent='请填写研究对象和问题';return}
+  clearTimeout(timer)
+  confirmed=input;el('notice').textContent='';el('draft').hidden=false
+  const [object,question,template,rows]=cases[el('case').selectedIndex]
+  selected=el('template').value
+  const sample=selected===template&&object===input[0]&&question===input[1]
+  if(!sample){
+    selected='通用 · 手动定义';el('template').value=selected
+    el('notice').textContent='自定义输入使用通用角度。请手动补充词语。'
+  }
+  const list=sample?rows:[['研究对象',input[0]],['方法'],['结果'],['场景']]
+  if(!sample)groups.forEach(g=>g.op='待安排')
+  const previous=groups
+  if(!groups.length||!sample)groups=list.map(([name,word])=>({name,op:word?(['敏感性','磨损'].includes(name)?'单独补查':'AND'):'待安排',words:word?[{text:word,use:true,source:'课题示例',relation:'核心词'}]:[]}))
+  if(!sample)groups.push(...previous)
+  groups.forEach(g=>g.loading=false)
+  const suggestions=[]
+  if(sample)rows.forEach(([name,word,synonym],i)=>{
+    const g=groups.find(g=>g.name===name)
+    if(!g||removed.includes(synonym)||g.words.some(w=>w.text===synonym))return
+    const graph=i===0||(!el('case').selectedIndex&&i===1)
+    const add=()=>{if(groups.includes(g)&&!removed.includes(synonym))g.words.push({text:synonym,use:false,source:graph?'图谱示例':'AI 示例',relation:'同义词'});g.loading=false}
+    if(graph)add()
+    else{g.loading=true;suggestions.push(add)}
+  })
+  render();save()
+  if(suggestions.length)timer=setTimeout(()=>{suggestions.forEach(add);render()},1200)
+}
+el('switch').onclick=()=>{
+  const choice=el('template').value
+  if(choice===selected){el('change').textContent='当前已使用这套模板';return}
+  const panel=el('change')
+  panel.textContent='切换到 '+choice+' 后，原词组会保留在待安排列表。请重新选择主查或补查。'
+  panel.append(button('确认切换',()=>{selected=choice;groups.forEach(g=>g.op='待安排');edit();render()}),button('取消',()=>{el('template').value=selected;panel.replaceChildren()}))
+}
+reset()
+</script>
+</html>

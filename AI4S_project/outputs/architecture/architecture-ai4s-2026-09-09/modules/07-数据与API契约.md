@@ -1,6 +1,6 @@
 # T07 数据与 API 契约
 
-> T2.2 增量：最小确认、草稿／执行准入和分组决定以[简洁流程契约](../确认优先级技术契约.md)为准。
+> T2.3 按[可编辑检索草稿规格](../../../research-platform-design-20260907/检索草稿设计/开发规格.md)执行。首次生成只需确认对象与问题。草稿编辑、词项建议与正式范围确认独立记录。
 
 <a id="module-entry"></a>
 
@@ -165,7 +165,7 @@ Gold候选导入／标注／冻结、按原式提交逐条命中核验、提交�
 | GET /projects/:id/activity；POST /monitor-subscriptions | operations | 版本变化与周期待办；无API不承诺自动检索 |
 | POST /projects/:id/search-plans | retrieval | scope_version、input_snapshot、template_version；201草稿与规则拆分候选；固定范围、分面决定、词表与模板版本，展示任务组配、变体及语义差异；项目授权；新语义任务另建Task |
 | GET /search-plans/:id | retrieval | 方案、块、任务矩阵、批准与适用性、阻断及恢复动作；读取权限；不从前端“当前步骤”推断可执行 |
-| POST /search-plans/:id/revisions | retrieval | base_version、结构化修改、理由；新草稿及影响列表；语义、范围、NOT或纳入变化必经重确认 |
+| POST /search-plans/:id/revisions | retrieval | base_version、content_fingerprint、结构化修改、理由、幂等键；新草稿及影响列表；语义、范围、NOT或纳入变化必经重确认 |
 | POST /search-plans/:id/interview-rounds | retrieval | trigger、input_revision、调优回传引用；规则轮次201或模型任务202；用途／许可；无权限材料不得组装上下文 |
 | POST /search-interview-rounds/:id/answers | retrieval | question_id/version、快照、逐题答案或本轮批量建议；快照与前提原子核验；未决映射返回明确待答项 |
 | POST /search-interview-rounds/:id/pause 或 /resume | retrieval | 当前revision；保留答案及恢复位置；resume先重算前提，不自动批准 |

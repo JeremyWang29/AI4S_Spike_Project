@@ -10,6 +10,14 @@ test('supplementary search mentions disease only when a disease block exists',()
 })
 const deferred=()=>{let resolve;const promise=new Promise(r=>resolve=r);return {promise,resolve}}
 const response=items=>({items,inputs:{scope_ref:{id:'scope'},concept_ref:{id:'concept'}},blocker:null})
+test('a superseded version cannot displace the most recent applicable draft',async()=>{
+ const items=[{id:'new',plan_id:'a',applicability:'needs_revalidation'},
+   {id:'other',plan_id:'b',applicability:'current'},{id:'old',plan_id:'a',applicability:'current'}]
+ const c=searchPlanController({project:()=>({id:'p'}),api:{searchPlans:async()=>response(items)}})
+ await c.load()
+ assert.equal(c.currentPlan.value.id,'other')
+ assert.deepEqual(c.history.value.map(plan=>plan.id),['new','old'])
+})
 test('plan retry reuses key and reads current applicability after receipt replay',async()=>{
  const keys=[];let fail=true
  const c=searchPlanController({project:()=>({id:'a'}),api:{searchPlans:async()=>response([{id:'saved',applicability:'needs_revalidation'}]),createSearchPlan:async(id,body,key)=>{keys.push(key);if(fail)throw Error('lost response');return {id:'saved',applicability:'current'}}}})

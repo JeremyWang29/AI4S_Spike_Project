@@ -161,7 +161,7 @@ def _validate_structure(content, template):
     if len(keys) != len(blocks) or len(task_keys) != len(tasks) or len({b["batch_key"] for b in batches}) != len(batches): fail()
     for b in blocks:
         if b["facet_type"] not in template["facets"] or not b["source_spans"]: fail()
-        if any(r["origin"] not in ("user_term", "accepted_term", "vocabulary_suggestion") or r["relation"] not in ("original", "synonym", "broader", "narrower", "related") for r in b["term_refs"]): fail()
+        if any(r["origin"] not in ("user_term", "accepted_term", "vocabulary_suggestion", "graph", "model") or r["relation"] not in ("original", "synonym", "broader", "narrower", "related") for r in b["term_refs"]): fail()
     def walk(node, depth=0):
         if not isinstance(node, dict) or depth > 12: fail()
         if node.get("type") == "block":

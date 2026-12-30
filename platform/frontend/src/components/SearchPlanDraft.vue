@@ -1,9 +1,60 @@
 <script setup>
-import {watch,onBeforeUnmount,ref,nextTick} from 'vue'
+import {watch,onBeforeUnmount,ref,nextTick,computed} from 'vue'
+import DraftEditor from './DraftEditor.vue'
 import {searchPlanController,taskScopeLabel} from '../searchPlanController.js'
 import {api} from '../api.js'
-const props=defineProps({project:{type:Object,required:true},needsSave:Boolean,canPrepare:Boolean,scopeBusy:Boolean,prepare:Function})
-const {plans,inputs,error,busy,title,load,create,reset,dispose}=searchPlanController({api,project:()=>props.project})
+const props=defineProps({project:{type:Object,required:true},needsSave:Boolean,canPrepare:Boolean,scopeBusy:Boolean,prepare:Function,
+  scopeData:Object,core:String,question:String})
+const {currentPlan,history,inputs,error,busy,title,load,create,revise,reset,dispose}=searchPlanController({api,project:()=>props.project})
+const source=ref(null), receipt=ref(null), modelMessage=ref(''), editing=ref(false), dirty=ref(false)
+const editable=computed(()=>props.project.role!=='reviewer'&&currentPlan.value?.applicability==='current'&&!props.needsSave)
+const savedAt=p=>new Date(p.created_at).toLocaleString('zh-CN',{hour12:false})
+const changes=computed(()=>{
+  const plan=currentPlan.value
+  if(!plan)return ''
+  const scope=plan.input_snapshot.scope.content
+  const diffs=[]
+  if(scope.core_object&&props.core!==scope.core_object)diffs.push('研究对象由“'+scope.core_object+'”改为“'+props.core+'”')
+  if(scope.main_question&&props.question!==scope.main_question)diffs.push('问题由“'+scope.main_question+'”改为“'+props.question+'”')
+  if(diffs.length)return diffs.join('，')+'。请更新草稿。'
+  if(props.needsSave||plan.applicability!=='current'){
+    const labels={core_keywords:'关键词',answers:'研究范围',candidates:'检索词',facets:'检索角度',boundary:'时间或文献类型'}
+    const fields=props.scopeData?.draft_confirmation?.changes?.map(k=>labels[k]).filter(Boolean)
+    return (fields?.length?fields.join('、'):'研究内容或词语来源')+'有变化，请更新草稿。'
+  }
+  return ''
+})
+watch(()=>currentPlan.value?.id,()=>{
+  source.value=null
+  receipt.value=null
+  modelMessage.value=''
+  editing.value=currentPlan.value?.template_id==='general'
+  dirty.value=false
+})
+async function supplement(plan,retry=false){
+  if(!plan?.input_snapshot.missing?.length||!inputs.value?.confirmation_id)return
+  const id=plan.id
+  const revision=props.project.revision
+  modelMessage.value='正在补充缺少的检索词，你可以继续编辑。'
+  try{
+    const data=await api.suggestions(props.project.id,{draft_id:id,expected_revision:revision,
+      ...(retry?{regenerate_key:crypto.randomUUID()}:{})})
+    if(currentPlan.value?.id!==id||props.project.revision!==revision)return
+    if(data.status==='ready')receipt.value=data
+    modelMessage.value=({AVAILABLE:'请核对 AI 补充的词语。',FAILED:'AI 暂时无法补词，可手动添加。',
+      DENIED:'未允许外部 AI 处理项目内容，可手动添加。',UNCONFIGURED:'暂未接入 AI，可手动添加。',
+      QUOTA_EXHAUSTED:'已用完 AI 额度，可手动添加。'})[data.result?.model_status]||
+      (data.status==='pending'?'还在生成，稍后可查看进度。':'研究内容已变化，请重新生成。')
+  }catch{
+    if(currentPlan.value?.id===id)modelMessage.value='补词失败，可以继续编辑。'
+  }
+}
+function startEdit(old=null){
+  if(dirty.value&&!window.confirm('放弃尚未保存的修改？'))return
+  source.value=old
+  editing.value=true
+  dirty.value=false
+}
 const facets={entity:'研究对象',disease:'疾病',mechanism:'机制',intervention:'干预方式',outcome:'研究结果',unresolved:'待确认'}
 const relations={original:'原词',synonym:'同义词',broader:'范围更广',narrower:'范围更窄',related:'相关词'}
 const purposes={
@@ -49,13 +100,18 @@ const answers=ref({})
 const preparing=ref(false)
 async function generate(){
   if(preparing.value||busy.value||props.scopeBusy)return
-  if(!props.needsSave)return create()
+  if(dirty.value&&!window.confirm('重新生成会放弃尚未保存的修改，继续吗？'))return
   preparing.value=true
   try{
-    if(!await props.prepare())return
-    await nextTick()
-    await load()
-    if(!props.needsSave&&inputs.value)await create()
+    if(props.needsSave){
+      if(!await props.prepare())return
+      await nextTick()
+      await load()
+    }
+    if(!props.needsSave&&inputs.value){
+      const plan=await create()
+      if(plan)supplement(plan)
+    }
   }finally{preparing.value=false}
 }
 
@@ -90,23 +146,34 @@ onBeforeUnmount(dispose)
 <template>
   <section class="card search-plan-draft" aria-label="检索方案草稿">
     <h3>检索方案草稿</h3>
-    <p>系统会把研究问题拆成几组检索词，建议如何组合。请核对词组和检索任务。保存草稿后，系统不会自动检索。</p>
-    <p v-if="error" role="alert">{{error.message}} {{error.recovery}}</p>
-    <p v-if="needsSave" role="status">当前草稿基于上次保存的内容。生成新草稿前将保存修改，并按需确认研究对象和问题。</p>
-    <p v-if="needsSave&&!canPrepare">请先核对研究对象、问题和检索角度，处理上方提示后再生成草稿。</p>
+    <p>优先使用知识图谱。{{scopeData?.providers?.ai==='AVAILABLE'?'缺少的词由 AI 补充。':'缺少的词可手动添加。'}}勾选后才会用于任务预览。</p>
+    <p v-if="error&&!needsSave" role="alert">{{error.message}} {{error.recovery}}</p>
+    <p v-if="changes" role="status">{{changes}}</p>
+    <p v-if="needsSave&&!canPrepare">{{!core?.trim()||!question?.trim()?'请先填写研究对象和问题。':'请先处理上方提示，再生成草稿。'}}</p>
     <label v-if="inputs&&!inputs.confirmation_id&&!needsSave">研究题目（可选；默认使用项目名称）<textarea rows="2" v-model="title" maxlength="2000" :placeholder="project.name" /></label>
     <div class="actions">
       <button @click="load" :disabled="busy||preparing||scopeBusy">重新读取草稿</button>
       <button class="primary" @click="generate" :disabled="busy||preparing||scopeBusy||project.role==='reviewer'||(needsSave?!canPrepare:!inputs)">
-        {{busy||preparing?'读取／保存中…':needsSave?'保存修改并生成草稿':'生成并保存草稿'}}
+        {{busy||preparing?'读取／保存中…':currentPlan?'更新检索草稿':'确认并生成检索草稿'}}
       </button>
     </div>
-    <p v-if="!plans.length&&!busy&&inputs&&!needsSave&&project.role!=='reviewer'">点击“生成并保存草稿”查看建议的检索词组。</p>
-    <article v-for="plan in plans" :key="plan.id">
-      <h4>草稿 V{{plan.version}} · {{plan.applicability!=='current'?'研究内容已变，请重新核对':needsSave?'基于上次保存的内容':'与当前研究范围一致'}}</h4>
-      <p v-if="plan.input_snapshot.scope.confirmation">对象与问题 V{{plan.input_snapshot.scope.confirmation.version}} · 研究对象 {{plan.input_snapshot.scope.content.core_object}} · 检索词仍需确认</p>
-      <p class="meta">研究范围 V{{plan.scope_version}} · <span v-if="plan.concept_version">检索词表 V{{plan.concept_version}} · </span>{{plan.template_id==='life_science'?'生命科学模板':'研究模板'}} V{{plan.template_version}}</p>
-      <p>研究题目：{{plan.input_snapshot.research_title}}（{{sourceLabel(plan.input_snapshot.title_source)}}）</p>
+    <article v-for="plan in currentPlan?[currentPlan]:[]" :key="plan.id">
+      <h4>上次保存 · {{savedAt(plan)}}</h4>
+      <p v-if="plan.input_snapshot.scope.content.core_object">研究对象 {{plan.input_snapshot.scope.content.core_object}}</p>
+      <p>{{plan.input_snapshot.research_title}}</p>
+      <details class="meta"><summary>查看生成依据</summary>
+        <p>草稿第 {{plan.version}} 版 · 范围第 {{plan.scope_version}} 版 · {{plan.template_id==='life_science'?'原生命科学规则':'通用词组'}}第 {{plan.template_version}} 版</p>
+        <p v-if="plan.input_snapshot.reason">{{plan.input_snapshot.reason}}</p>
+        <p v-if="plan.input_snapshot.source_id">以历史草稿第 {{history.find(h=>h.id===plan.input_snapshot.source_id)?.version}} 版为起点</p>
+        <p v-for="row in plan.input_snapshot.graph" :key="row.id">{{row.term}} · {{row.graph_version}} · {{row.source_position}}</p>
+      </details>
+      <p v-if="modelMessage&&editable&&scopeData?.providers?.ai==='AVAILABLE'" role="status">{{modelMessage}}</p>
+      <button v-if="editable&&plan.input_snapshot.missing?.length&&inputs?.confirmation_id&&scopeData?.providers?.ai==='AVAILABLE'&&!modelMessage.includes('正在')"
+        @click="supplement(plan,receipt?.result?.model_status==='FAILED')">{{receipt?.result?.model_status==='FAILED'?'重试 AI 补词':'查看补词建议'}}</button>
+      <button v-if="editable&&!editing" @click="startEdit()">修改词组和任务</button>
+      <DraftEditor v-if="editing" :key="source?.id||plan.id" :plan="plan" :source="source" :receipt="receipt"
+        :disabled="busy||scopeBusy||!editable" @dirty="dirty=true" @save="revise" @cancel="startEdit()"/>
+      <template v-else>
       <p>展开词组查看来源和建议用词。同一组中匹配任意一个词即可。</p>
       <div class="blocks">
       <details v-for="block in plan.blocks" :key="block.block_key"><summary>{{block.block_key}} · {{block.label}}（{{facets[block.facet_type]||'待确认'}}）</summary>
@@ -131,6 +198,7 @@ onBeforeUnmount(dispose)
           <p v-if="task.expansion_conditions.length">{{task.expansion_conditions.map(condition=>condition.replace('父关键词：','原关键词：').replace('首批结果回传后确认机制补查需求','导入首批结果后，再决定是否补查机制。')).join('；')}}</p>
         </li>
       </ul>
+      </template>
       <div v-for="task in plan.tasks" :key="task.task_key">
         <template v-if="plan.task_reviews?.[task.task_key]?.questions.length">
           <h4>{{task.task_key}} · {{plan.task_reviews[task.task_key].blocked?'请核对以下问题':'已记录回答'}}</h4>
@@ -143,16 +211,29 @@ onBeforeUnmount(dispose)
           </div>
         </template>
       </div>
+      <template v-if="!editing">
       <h4>建议的检索顺序</h4>
       <ul><li v-for="batch in plan.batches" :key="batch.batch_key">{{batch.batch_key==='initial'?'先查':'再补查'}}：{{batch.task_refs.join('、')}} · {{batch.batch_key==='initial'?'回答相关问题并确认方案后再检索。':'导入首批结果后，由你决定是否补查。'}}</li></ul>
       <h4>还需要核对的内容</h4><ul><li v-for="(item,index) in plan.unresolved_items" :key="index">{{reviewText(item)}}<span v-if="item.marker">（{{item.marker}}）</span></li></ul>
+      </template>
     </article>
+    <details v-if="history.length" class="history">
+      <summary>历史草稿（{{history.length}}）</summary>
+      <details v-for="old in history" :key="old.id">
+        <summary>{{savedAt(old)}} · 第 {{old.version}} 版 · {{old.input_snapshot.reason||'生成草稿'}}</summary>
+        <p>{{old.input_snapshot.research_title}}</p>
+        <p v-for="group in old.blocks" :key="group.block_key">{{group.label}} · {{group.term_refs.filter(t=>t.use!==false).map(t=>t.term).join('、')}}</p>
+        <button v-if="editable" @click="startEdit(old)">以这版为起点</button>
+      </details>
+    </details>
   </section>
 </template>
 
 
 <style scoped>
 .search-plan-draft {container-type:inline-size}
+.history,.meta {font-size:13px;color:#526961;margin:12px 0}
+.history details {margin-top:8px}
 .actions {display:flex;flex-wrap:wrap;gap:8px;justify-content:flex-end}
 article {margin-top:16px;border-top:1px solid var(--line);padding-top:14px}
 h4 {margin:16px 0 8px;font-size:15px}

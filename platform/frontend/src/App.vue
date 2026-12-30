@@ -119,9 +119,9 @@ const percent=value=>{
 
           <div v-else-if="currentStep.id==='scope'&&!selected.demo" class="panel-stack">
             <ScopePanel :key="selected.id" :project="selected" :facet-refresh="facetRefresh" :drafts="scopeDrafts" @saved="scopeSaved">
-              <template #plan="{needsSave,canPrepare,busy,prepare}">
+              <template #plan="{needsSave,canPrepare,busy,prepare,scopeData,core,question}">
                 <SearchPlanDraft :key="'plan-'+selected.id+'-'+facetRefresh" :project="selected"
-                  :needs-save="needsSave" :can-prepare="canPrepare" :scope-busy="busy" :prepare="prepare"/>
+                  :needs-save="needsSave" :can-prepare="canPrepare" :scope-busy="busy" :prepare="prepare" :scope-data="scopeData" :core="core" :question="question"/>
               </template>
               <template #default="{project,setDomains}">
                 <FacetDecisionPanel :key="'facets-'+selected.id" :project="project" @domains="setDomains" @confirmed="facetRefresh++"/>

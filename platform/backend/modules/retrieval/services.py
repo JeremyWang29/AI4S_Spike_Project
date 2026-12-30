@@ -5,7 +5,7 @@ from modules.identity.authorization import require_project
 from modules.identity.services import audit
 from modules.projects.services import confirmed_scope_dto, register_plan_dependencies, plan_applicability, rebuild_projection
 from modules.projects.validation import bounded_json, invalid, text
-from modules.knowledge.services import formal_concepts_dto
+from modules.knowledge.services import formal_concepts_dto, graph_terms_for
 from modules.execution.services import append_event
 from .models import SearchPlan, SearchBlock, SearchPlanTask, SearchPlanBatch
 from .task_questions import task_reviews
@@ -52,6 +52,11 @@ def plan_payload(plan):
                    and scope.get("confirmation") == plan.input_snapshot.get("scope", {}).get("confirmation"))
     except BusinessError:
         matches = False
+    if matches and "graph" in plan.input_snapshot:
+        matches = graph_terms_for(project.id, plan.input_snapshot["anchors"]) == plan.input_snapshot["graph"]
+    if matches and not project.external_processing_allowed:
+        matches = not any(ref.get("origin") == "model" for refs in
+                          SearchBlock.objects.filter(plan=plan).values_list("term_refs", flat=True) for ref in refs)
     if not matches:
         result["applicability"] = "needs_revalidation"
     for key, model in (("blocks", SearchBlock), ("tasks", SearchPlanTask), ("batches", SearchPlanBatch)):
@@ -74,7 +79,8 @@ def list_plans(user, project_id):
         inputs, blocker = input_refs(*plan_inputs(project)), None
     except BusinessError as exc:
         inputs, blocker = None, {"code": exc.code, "message": exc.message, "recovery": exc.recovery}
-    return {"items": [plan_payload(plan) for plan in SearchPlan.objects.filter(project_id=project.id).order_by("-created_at")], "inputs": inputs, "blocker": blocker}
+    plans = SearchPlan.objects.filter(project_id=project.id).order_by("-created_at", "-pk")
+    return {"items": [plan_payload(plan) for plan in plans], "inputs": inputs, "blocker": blocker}
 
 
 @transaction.atomic
@@ -89,7 +95,9 @@ def create_plan(user, project_id, data, key):
     if existing:
         if existing.request_hash != request_hash: raise BusinessError("IDEMPOTENCY_CONFLICT", "同一幂等键对应不同输入", status=409, recovery="使用新幂等键重试")
         return existing.creation_response, True
-    if set(data) - {"expected_revision", "scope_ref", "concept_ref", "research_title", "confirmation_id"}: invalid("草稿不接受确认、批准、激活或自定义结构字段")
+    if set(data) - {"expected_revision", "scope_ref", "concept_ref", "research_title", "confirmation_id", "mode", "base_id"}: invalid("草稿不接受确认、批准、激活或自定义结构字段")
+    if data.get("mode") not in (None, "editable") or ("base_id" in data and data.get("mode") != "editable"):
+        invalid("草稿生成方式无效")
     if type(data.get("expected_revision")) is not int or data["expected_revision"] != 0: invalid("新方案须使用 expected_revision=0")
     scope, concept = plan_inputs(project)
     refs = input_refs(scope, concept)
@@ -102,10 +110,23 @@ def create_plan(user, project_id, data, key):
     snapshot = {"research_title": title, "title_source": "research_title_override" if "research_title" in data else "project.name", "project_name": project.name, "scope": scope, "concept": concept}
     if "confirmation_id" in refs:
         snapshot["title_source"] = "scope.main_question"
-    template = load_template()
-    content = decompose(snapshot, template)
+    base = None
+    if data.get("mode") == "editable":
+        from .drafts import build_draft, latest_base
+        base = latest_base(project, data.get("base_id"))
+        template, content = build_draft(project, snapshot, base)
+    else:
+        template = load_template()
+        content = decompose(snapshot, template)
+    return store_plan(user, project, key, request_hash, snapshot, template, content, base)
+
+
+def store_plan(user, project, key, request_hash, snapshot, template, content, base):
+    scope, concept = snapshot["scope"], snapshot["concept"]
     validate_structure(content, template)
+    version = {"plan_id": base.plan_id, "version": base.version + 1} if base else {}
     plan = SearchPlan.objects.create(project_id=project.id, created_by=user, idempotency_key=key, request_hash=request_hash,
+        **version,
         scope_id=scope["id"], scope_version=scope["version"], scope_fingerprint=scope["fingerprint"],
         concept_id=concept["id"], concept_version=concept["version"], concept_fingerprint=concept["fingerprint"],
         template_id=template["id"], template_version=template["version"], template_hash=fingerprint(template),
