@@ -4,6 +4,7 @@ import {computed,ref} from 'vue'
 const props=defineProps({plan:Object,source:Object,receipt:Object,disabled:Boolean})
 const emit=defineEmits(['save','cancel','dirty'])
 const initial=props.source||props.plan
+const spans=initial.input_snapshot.concept_spans
 const groups=ref(initial.blocks.map(b=>({
   key:b.block_key,label:b.label,terms:b.term_refs.map(t=>({
     text:t.term,relation:t.relation,use:t.use??t.origin!=='vocabulary_suggestion',
@@ -72,6 +73,15 @@ function save(){
 
 <template>
   <fieldset :disabled="disabled" @input="emit('dirty')">
+    <div v-if="spans" class="group">
+      <b>研究内容拆分</b>
+      <p v-for="(parts,field) in spans" :key="field">
+        {{field==='core_object'?'研究对象':'研究问题'}} ·
+        <span v-for="part in parts" :key="part.start" class="concept">{{part.term}} <small>{{part.role}}<template v-if="part.context"> · {{part.context.role}} {{part.context.term}}</template></small></span>
+        <small v-if="!parts.length">请手动核对</small>
+      </p>
+      <small>保留原词组。新增概念需勾选并加入任务，才会用于检索组合。</small>
+    </div>
     <div v-if="source" class="row">
       <b>以 {{new Date(source.created_at).toLocaleString()}} 的草稿为起点</b>
       <button @click="emit('cancel')">返回当前草稿</button>
@@ -95,7 +105,7 @@ function save(){
         <select v-model="word.relation" aria-label="词义关系" :disabled="word.blocked">
           <option v-for="(label,key) in relations" :key="key" :value="key">{{label}}</option>
         </select>
-        <small>{{word.blocked?'待核对':word.source==='scope.main_question'?'研究问题':word.source==='manual'||!word.origin?'手填':origins[word.origin]}}</small>
+        <small>{{word.blocked?'待核对':word.source==='scope.main_question'?'研究问题':word.source==='scope.core_object'?'研究对象':word.source==='manual'||!word.origin?'手填':origins[word.origin]}}</small>
         <button v-if="extensions.includes(word.relation)&&g.terms.length>1&&!word.blocked" @click="split(g,word)">单独补查</button>
         <button @click="g.terms.splice(index,1);emit('dirty')" :aria-label="'删除'+word.text">删除</button>
       </div>
@@ -133,5 +143,6 @@ fieldset{border:0;padding:0;margin:0;min-width:0}
 .row select{width:auto;max-width:100%}
 .row button,.group>button{padding:6px 10px;font-size:13px}
 .group p{overflow-wrap:anywhere;margin:6px 0}
+.concept{display:inline-block;padding:3px 8px;background:white;border-radius:6px;margin:3px 4px}
 small{color:#526961}
 </style>

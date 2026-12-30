@@ -18,7 +18,8 @@ class EditableDraft(SimpleConfirmation):
                     {"key": b["block_key"], "label": b["label"], "terms": [
                         {"text": r["term"], "relation": r["relation"], "use": r["use"]} for r in b["term_refs"]]}
                     for b in plan["blocks"]], "tasks": [
-                    {"key": "T1", "groups": [b["block_key"] for b in plan["blocks"]], "op": "AND"}]}
+                    {"key": "T1", "groups": [b["block_key"] for b in plan["blocks"]
+                                              if any(r["use"] for r in b["term_refs"])], "op": "AND"}]}
 
     def suggest(self, plan):
         return self.submit(self.scope + "/suggestions", {
@@ -33,10 +34,50 @@ class EditableDraft(SimpleConfirmation):
             {"parent_keyword": parent, "term": word, "relation": "synonym",
              "concept_id": parent, "source_position": "test"} for parent, word in terms.items()])
 
+    def test_minimum_concepts_for_ceramic_inserts(self):
+        self.title = "陶瓷切削刀片"
+        project = self.submit("/api/v1/projects", {
+            "name": self.title, "direction": "材料与机械加工",
+            "core_keywords": ["陶瓷刀片", "切削加工"], "expected_revision": 0,
+        }, 201)
+        self.root = f"/api/v1/projects/{project['id']}"
+        self.scope = self.root + "/scope"
+        self.plans = self.root + "/search-plans"
+        self.title = "烧结工艺如何影响陶瓷切削刀片的耐磨性和刀具寿命？"
+        self.confirm("陶瓷切削刀片")
+        plan = self.draft()
+        spans = plan["input_snapshot"]["concept_spans"]
+        self.assertEqual([p["term"] for p in spans["core_object"]], ["陶瓷", "切削", "刀片"])
+        self.assertEqual([p["term"] for p in spans["main_question"] if p["role"] != "待核对"],
+                         ["烧结", "陶瓷", "切削", "刀片", "耐磨性", "刀具寿命"])
+        for part in spans["main_question"]:
+            self.assertEqual(self.title[part["start"]:part["end"]], part["term"])
+        self.assertEqual(plan["blocks"][0]["term_refs"][0]["term"], "陶瓷切削刀片")
+        candidates = [b for b in plan["blocks"] if b["block_key"].startswith("Q")]
+        self.assertTrue(all(not b["term_refs"][0]["use"] for b in candidates))
+        self.assertEqual(len(plan["tasks"]), 3)
+
+    def test_english_phrases_keep_complete_metrics(self):
+        self.title = "Does sintering affect tool life and wear resistance?"
+        self.confirm("Ceramic cutting inserts")
+        spans = self.draft()["input_snapshot"]["concept_spans"]
+        self.assertEqual([p["term"] for p in spans["core_object"]], ["Ceramic", "cutting", "inserts"])
+        self.assertEqual([p["term"] for p in spans["main_question"] if p["role"] != "待核对"],
+                         ["sintering", "tool life", "wear resistance"])
+
+    def test_medical_question_retains_outcome_and_context(self):
+        self.confirm("癌症患者及肿瘤模型")
+        plan = self.draft()
+        spans = plan["input_snapshot"]["concept_spans"]
+        self.assertEqual([p["term"] for p in spans["core_object"]], ["癌症", "患者", "肿瘤模型"])
+        self.assertEqual([p["term"] for p in spans["main_question"]], ["铁死亡", "癌症", "放疗抵抗"])
+        self.assertEqual(spans["main_question"][-1]["context"]["term"], "放疗")
+        self.assertEqual(sum(b["term_refs"][0]["term"] == "放疗抵抗" for b in plan["blocks"]), 1)
+
     def test_graph_coverage_and_manual_revision(self):
         self.confirm()
         self.allow()
-        self.graph({"食管鳞癌": "ESCC", "铁死亡": "ferroptosis", "放疗抵抗": "radioresistance"})
+        self.graph({"食管鳞癌": "ESCC", "铁死亡": "ferroptosis", "放疗抵抗": "radioresistance", "癌症": "cancer"})
         plan = self.draft()
         with patch("modules.projects.suggestions.http_generate") as generate:
             self.assertEqual(self.suggest(plan)["result"]["model_status"], "GRAPH_COVERED")
@@ -61,7 +102,7 @@ class EditableDraft(SimpleConfirmation):
 
     def test_partial_coverage_and_receipt(self):
         self.confirm()
-        self.graph({"食管鳞癌": "ESCC", "铁死亡": "ferroptosis"})
+        self.graph({"食管鳞癌": "ESCC", "铁死亡": "ferroptosis", "癌症": "cancer"})
         plan = self.draft()
         self.assertEqual(self.suggest(plan)["result"]["model_status"], "DENIED")
         self.allow()
@@ -80,15 +121,17 @@ class EditableDraft(SimpleConfirmation):
             self.assertEqual(sent["main_question"], self.title)
         body = self.edit(plan)
         body["receipt_id"] = receipt["id"]
-        body["blocks"][-1]["terms"].append({"text": "radioresistance", "relation": "synonym", "use": True})
+        outcome = next(b for b in body["blocks"] if b["label"] == "放疗抵抗")
+        outcome["terms"].append({"text": "radioresistance", "relation": "synonym", "use": True})
         result = self.submit("/api/v1/search-plans/" + plan["id"] + "/revisions", body, 201)
-        self.assertEqual(result["blocks"][-1]["term_refs"][-1]["origin"], "model")
+        stored = next(b for b in result["blocks"] if b["label"] == "放疗抵抗")
+        self.assertEqual(stored["term_refs"][-1]["origin"], "model")
 
     def test_deleted_group_and_history(self):
         self.confirm()
         plan = self.draft()
         body = self.edit(plan)
-        removed = body["blocks"].pop()
+        removed = body["blocks"].pop(1)
         body["tasks"][0]["groups"].remove(removed["key"])
         saved = self.submit("/api/v1/search-plans/" + plan["id"] + "/revisions", body, 201)
         refreshed = self.draft(saved)
@@ -101,7 +144,7 @@ class EditableDraft(SimpleConfirmation):
         self.assertEqual(result["version"], 4)
         self.assertEqual(result["input_snapshot"]["source_id"], plan["id"])
         self.assertEqual(result["input_snapshot"]["previous_id"], refreshed["id"])
-        self.assertEqual(result["blocks"][-1]["label"], removed["label"])
+        self.assertEqual(result["blocks"][1]["label"], removed["label"])
 
     def test_question_only_term_needs_explicit_selection(self):
         self.title = "铁死亡与放疗抵抗之间有什么关系？"

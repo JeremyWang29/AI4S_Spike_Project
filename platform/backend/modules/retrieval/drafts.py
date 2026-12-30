@@ -1,6 +1,5 @@
 """Editable draft snapshots. Only the server can attach sources to terms."""
 from copy import deepcopy
-import re
 from uuid import UUID
 
 from django.db import transaction
@@ -13,10 +12,11 @@ from modules.projects.models import SuggestionReceipt
 from modules.projects.suggestions import reconcile, inputs_for, graph_candidates
 from modules.projects.validation import bounded_json, enumeration, invalid, text
 from .models import SearchPlan
+from .concepts import draft_concepts
 from .services import plan_payload, store_plan
 
 GENERIC = {
-    "id": "general", "version": 1,
+    "id": "general", "version": 2,
     "facets": ["object", "method", "outcome", "context", "mechanism", "unresolved"],
     "partitions": ["target_disease_main", "cross_disease_supplement"],
 }
@@ -73,18 +73,18 @@ def build_draft(project, snapshot, base):
         if facet["use"] in ("core", "expansion") and not facet["is_core_object"]:
             if not any(b["label"] == facet["label"] for b in blocks):
                 blocks.append(group(f"F{len(blocks)+1}", facet["label"], facet["label"], source="scope.facets"))
-    # Literal question fragments are suggestions until explicitly selected.
-    question = scope.get("main_question", "")
-    if question and question != snapshot["project_name"]:
-        for fragment in re.split(r"如何影响|如何|之间|与|和|、|[？?，,。]", question):
-            word = fragment.strip()
-            if not 2 <= len(word) <= 24 or any(w in word for w in ("什么", "关系", "是否", "影响")):
+    snapshot["concept_spans"] = draft_concepts(scope)
+    existing_terms = {ref["term"].casefold() for b in blocks for ref in b["term_refs"]}
+    for field, parts in snapshot["concept_spans"].items():
+        for part in parts:
+            word = part["term"]
+            if word.casefold() in existing_terms or part["role"] == "待核对" or len(word) > 200:
                 continue
-            if any(word in b["term_refs"][0]["term"] or b["term_refs"][0]["term"] in word for b in blocks):
-                continue
-            candidate = group(f"Q{len(blocks)+1}", word, word, source="scope.main_question")
+            candidate = group(f"Q{len(blocks)+1}", word, word, source=f"scope.{field}")
             candidate["term_refs"][0]["use"] = False
+            candidate["source_spans"][0].update(start=part["start"], end=part["end"])
             blocks.append(candidate)
+            existing_terms.add(word.casefold())
     snapshot["anchors"] = list(dict.fromkeys(b["term_refs"][0]["term"] for b in blocks))
     graph = graph_terms_for(project.pk, snapshot["anchors"])
     snapshot["graph"] = graph
