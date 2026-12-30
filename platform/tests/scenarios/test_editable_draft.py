@@ -57,6 +57,21 @@ class EditableDraft(SimpleConfirmation):
         self.assertTrue(all(not b["term_refs"][0]["use"] for b in candidates))
         self.assertEqual(len(plan["tasks"]), 3)
 
+        import_graph_terms(project["id"], "review", "项目许可", [
+            {"parent_keyword": "切削加工", "term": word, "relation": relation,
+             "concept_id": word, "source_position": "review"}
+            for word, relation in (("切削", "related"), ("cutting", "synonym"))])
+        updated = self.draft(plan)
+        self.assertEqual(updated["input_snapshot"]["shared_terms"], {"切削": "切削加工"})
+        self.assertNotIn("切削", updated["input_snapshot"]["missing"])
+        self.assertIn("陶瓷", updated["input_snapshot"]["missing"])
+        body = self.edit(updated)
+        group = next(b for b in body["blocks"] if b["label"] == "切削加工")
+        group["terms"] = [word for word in group["terms"] if word["text"] != "cutting"]
+        saved = self.submit("/api/v1/search-plans/" + updated["id"] + "/revisions", body, 201)
+        self.assertIn("切削", saved["input_snapshot"]["missing"])
+        self.assertEqual(saved["input_snapshot"]["shared_terms"], {})
+
     def test_english_phrases_keep_complete_metrics(self):
         self.title = "Does sintering affect tool life and wear resistance?"
         self.confirm("Ceramic cutting inserts")

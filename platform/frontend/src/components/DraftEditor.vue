@@ -81,6 +81,9 @@ function save(){
         <small v-if="!parts.length">请手动核对</small>
       </p>
       <small>保留原词组。新增概念需勾选并加入任务，才会用于检索组合。</small>
+      <p v-for="(parent,term) in initial.input_snapshot.shared_terms" :key="term">
+        {{term}}已由“{{parent}}”词组覆盖，无需重复补词。
+      </p>
     </div>
     <div v-if="source" class="row">
       <b>以 {{new Date(source.created_at).toLocaleString()}} 的草稿为起点</b>

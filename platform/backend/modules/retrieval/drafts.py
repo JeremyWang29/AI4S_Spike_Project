@@ -136,6 +136,7 @@ def build_draft(project, snapshot, base):
                    for row in suggestions)]
     snapshot["missing"] = [anchor for anchor in snapshot["missing"] if anchor not in snapshot["omitted"]
                            and not any(row["parent_keyword"] == anchor and row["conflict"] for row in suggestions)]
+    resolve_shared_terms(snapshot, blocks)
     tasks = [make_task(f"T{i+1}", [b["block_key"]], "AND") for i, b in enumerate(blocks)
              if any(ref["use"] for ref in b["term_refs"])]
     if base and base.input_snapshot.get("edited"):
@@ -144,6 +145,31 @@ def build_draft(project, snapshot, base):
         if not tasks:
             tasks = [make_task("T1", [b["block_key"]], "AND") for b in blocks if b["block_key"] in active][:1]
     return GENERIC, assemble(blocks, tasks)
+
+
+def resolve_shared_terms(snapshot, blocks):
+    """A component already listed by a project keyword needs no second expansion."""
+    keywords = set(snapshot["scope"]["content"]["core_keywords"])
+    parts = {part["term"] for part in snapshot.get("concept_spans", {}).get("core_object", [])}
+    components = {ref["term"] for block in blocks for ref in block["term_refs"]
+                  if ref["source"] == "scope.core_object" and not ref["use"] and ref["relation"] == "original"} & parts
+    shared = {}
+    for block in blocks:
+        refs = block["term_refs"]
+        parent = refs[0]["term"]
+        if parent not in keywords or not refs[0]["use"]:
+            continue
+        if not any(ref["origin"] == "graph" and ref["relation"] == "synonym" and
+                   not ref.get("stale") and not ref.get("conflict") for ref in refs):
+            continue
+        for ref in refs:
+            if (ref["origin"] == "graph" and ref["relation"] in ("related", "synonym") and
+                    ref["term"] in components and not ref.get("conflict") and not ref.get("stale")):
+                shared[ref["term"]] = parent
+    previous = snapshot.get("shared_terms", {})
+    snapshot["shared_terms"] = shared
+    gaps = set(snapshot["missing"]) | (set(previous) & components)
+    snapshot["missing"] = [term for term in snapshot["anchors"] if term in gaps and term not in shared]
 
 
 def strip_ids(row):
@@ -286,5 +312,6 @@ def revise_plan(user, plan_id, data, key):
     snapshot["missing"] = [word for word in snapshot["missing"] if not any(
         item["parent_keyword"] == word and item["term"] in kept for item in suggestions)]
     snapshot["omitted"] = sorted((set(snapshot.get("omitted", [])) | deleted) - kept)
+    resolve_shared_terms(snapshot, blocks)
     template = GENERIC
     return store_plan(user, project, key, digest, snapshot, template, assemble(blocks, tasks), base)
