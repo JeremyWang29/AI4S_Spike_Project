@@ -18,7 +18,11 @@ const session=ref({authenticated:false,username:null}),projects=ref([]),selected
 const booting=ref(true),busy=ref(false),error=ref(null),showCreate=ref(false),demoMode=ref(false)
 const showAccount=ref(false),scopeDrafts=ref({})
 const graphOpen=ref(false)
-const graphDrafts=ref({})
+const graphEditor=ref(null)
+function leavingGraph(next){
+  if(graphEditor.value)graphEditor.value.safeLeave(next)
+  else next()
+}
 const graphFocus=ref(null), reviewOpen=ref(false), queue=ref({items:[]}), queueError=ref('')
 async function openReviews(){
   reviewOpen.value=true
@@ -72,7 +76,7 @@ function scopeSaved(result){if(!selected.value||selected.value.demo||result.proj
 function revisionUpdated(result){if(selected.value&&result.project_id===selected.value.id){selected.value.revision=result.project_revision;projects.value=projects.value.map(project=>project.id===selected.value.id?{...selected.value}:project)}}
 
 async function login(values){busy.value=true;error.value=null;try{session.value=await api.login(values.username,values.password);await refreshProjects()}catch(e){error.value=e}finally{busy.value=false}}
-async function logout(){try{await api.logout()}finally{reviewOpen.value=false;queue.value={items:[]};session.value={authenticated:false,username:null};projects.value=[];selected.value=null;preview.value=null;demoMode.value=false;graphOpen.value=false;scopeDrafts.value={};graphDrafts.value={}}}
+async function logout(){try{await api.logout()}finally{reviewOpen.value=false;queue.value={items:[]};session.value={authenticated:false,username:null};projects.value=[];selected.value=null;preview.value=null;demoMode.value=false;graphOpen.value=false;scopeDrafts.value={}}}
 async function refreshProjects(){projects.value=(await api.projects()).items;if(projects.value.length)selectProject(projects.value[0])}
 function selectProject(project){reviewOpen.value=false;graphOpen.value=false;draftConfirmed.value=false;selected.value={...project,role:project.role||'owner'};preview.value=loadPreview(project);demoMode.value=Boolean(project.demo);showCreate.value=false}
 function loadDemo(){const project=demoProject();demoMode.value=true;session.value={authenticated:false,username:'示例访客'};projects.value=[project];selectProject(project)}
@@ -109,16 +113,16 @@ const percent=value=>{
   <div v-else class="app-shell">
     <aside class="sidebar">
       <div class="brand"><b>AI4S</b><span>研究决策平台</span></div>
-      <section class="project-switcher"><span class="overline light">我的项目</span><button v-for="project in projects" :key="project.id" :class="['project-option',{active:selected?.id===project.id}]" @click="selectProject(project)"><b>{{project.name}}</b><small>{{project.demo?'示例项目':'真实项目 · V'+project.revision}}</small></button><button v-if="session.authenticated" class="new-project" @click="showCreate=true">＋ 新建项目</button></section>
+      <section class="project-switcher"><span class="overline light">我的项目</span><button v-for="project in projects" :key="project.id" :class="['project-option',{active:selected?.id===project.id}]" @click="leavingGraph(()=>selectProject(project))"><b>{{project.name}}</b><small>{{project.demo?'示例项目':'真实项目 · V'+project.revision}}</small></button><button v-if="session.authenticated" class="new-project" @click="leavingGraph(()=>{graphOpen=false;showCreate=true})">＋ 新建项目</button></section>
       <nav class="module-nav" aria-label="平台模块">
         <button v-for="[id,label] in stages" :key="id" :class="{active:graphOpen?id==='assets':activeStep===moduleSteps[id]}"
           :disabled="!preview||(id==='assets'?selected.demo:moduleSteps[id]===undefined)"
-          @click="id==='assets'?openGraph():chooseStep(moduleSteps[id])">
+          @click="id==='assets'?openGraph():leavingGraph(()=>chooseStep(moduleSteps[id]))">
           {{label}}<small v-if="moduleSteps[id]===undefined&&(id!=='assets'||selected?.demo)"> · 暂未开放</small>
           <small v-else-if="moduleSteps[id]>=2"> · 仅供演示</small>
         </button>
       </nav>
-      <div class="account"><b>{{session.username}}</b><small>{{demoMode?'示例访客':'已登录'}}</small><button v-if="session.authenticated" @click="showAccount=!showAccount">账号、成员与任务</button><button v-if="session.authenticated" @click="openReviews">图谱审核</button><button v-if="session.authenticated" @click="logout">退出登录</button><button v-else @click="demoMode=false;selected=null;preview=null">退出示例</button></div>
+      <div class="account"><b>{{session.username}}</b><small>{{demoMode?'示例访客':'已登录'}}</small><button v-if="session.authenticated" @click="showAccount=!showAccount">账号、成员与任务</button><button v-if="session.authenticated" @click="leavingGraph(openReviews)">图谱审核</button><button v-if="session.authenticated" @click="leavingGraph(logout)">退出登录</button><button v-else @click="demoMode=false;selected=null;preview=null">退出示例</button></div>
     </aside>
 
     <main v-if="reviewOpen" class="main-area"><section class="card">
@@ -127,11 +131,11 @@ const percent=value=>{
       <GraphRequest v-for="item in queue.items" :key="item.id+'-'+item.revision" :item="item" :admin="queue.admin" @updated="openReviews"/>
     </section></main>
     <main v-else-if="selected&&preview" class="main-area">
-      <header class="topbar"><div><span class="overline">项目 · {{selected.demo?'示例':'V'+selected.revision}}</span><h1>{{selected.name}}</h1><p>{{selected.direction}}</p></div><div class="header-actions"><PreviewBadge v-if="selected.demo"/><button class="secondary" @click="resetPreview">重置示例操作</button><button v-if="session.authenticated" class="primary" @click="showCreate=true">＋ 新建项目</button></div></header>
+      <header class="topbar"><div><span class="overline">项目 · {{selected.demo?'示例':'V'+selected.revision}}</span><h1>{{selected.name}}</h1><p>{{selected.direction}}</p></div><div class="header-actions"><PreviewBadge v-if="selected.demo"/><button class="secondary" @click="resetPreview">重置示例操作</button><button v-if="session.authenticated" class="primary" @click="leavingGraph(()=>{graphOpen=false;showCreate=true})">＋ 新建项目</button></div></header>
       <div v-if="!graphOpen" class="preview-banner"><b>{{selected.demo?'示例流程':'当前可用功能'}}</b><span>{{selected.demo?'这是示例项目。你可以试用各步骤，修改只保存在当前标签页。':'第 2 步可保存研究范围和检索草稿。确认范围后可导入真实记录。第 3 至 8 步仅供演示。'}}</span></div>
       <AccountPanel v-if="showAccount&&session.authenticated" :key="selected.id" :session="session" :project="selected" @revoked="logout" @updated="revisionUpdated"/>
       <button v-if="!graphOpen&&!selected.demo" class="secondary mobile-graph" @click="openGraph">知识图谱管理</button>
-      <GraphEditor v-if="graphOpen" :key="selected.id" :project="selected" :drafts="graphDrafts" :focus="graphFocus"
+      <GraphEditor v-if="graphOpen" :key="selected.id" :project="selected" ref="graphEditor" :focus="graphFocus"
         @saved="revisionUpdated" @close="closeGraph"/>
       <template v-else>
       <WorkflowStepper :active="activeStep" :states="preview.stepStates" @select="chooseStep"/>
@@ -208,7 +212,7 @@ const percent=value=>{
       </template>
     </main>
 
-    <div v-else class="empty-project"><div><h1>从一个研究方向开始</h1><p>创建项目只需要名称、研究方向和至少一个核心关键词。</p><button class="primary" @click="showCreate=true">＋ 新建项目</button><button class="text-button" @click="loadDemo">体验示例项目</button></div></div>
+    <div v-else class="empty-project"><div><h1>从一个研究方向开始</h1><p>创建项目只需要名称、研究方向和至少一个核心关键词。</p><button class="primary" @click="leavingGraph(()=>{graphOpen=false;showCreate=true})">＋ 新建项目</button><button class="text-button" @click="loadDemo">体验示例项目</button></div></div>
     <AccountPanel v-if="showAccount&&session.authenticated&&!selected" :session="session" @revoked="logout"/>
     <div v-if="showCreate" class="modal" @click.self="showCreate=false"><ProjectForm :busy="busy" :server-error="error" @submit="createProject" @cancel="showCreate=false"/></div>
   </div>

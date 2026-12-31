@@ -1,253 +1,207 @@
 <script setup>
-import {computed, onBeforeUnmount, onMounted, ref} from 'vue'
+import {computed,nextTick,onMounted,onBeforeUnmount,ref} from 'vue'
 import {api} from '../api.js'
+import {relations,fields,pathOf,fieldValue,differences,valuesOf,applyEntries,serialize} from '../graphTerms.js'
 import GraphRequest from './GraphRequest.vue'
+import GraphNeighborhood from './GraphNeighborhood.vue'
 
-const props = defineProps({project:Object, drafts:Object, focus:Object})
-const emit = defineEmits(['saved','close'])
-const id = props.project.id
-const relations = {synonym:'同义词', narrower:'下位词', broader:'上位词', related:'相关词'}
-const fields = ['parent_keyword','relation','term','definition','source_position']
-const snapshot = ref(null), rows = ref([]), reason = ref(''), query = ref(''), parent = ref('')
-const version = ref(''), error = ref(''), notice = ref(''), busy = ref(false), editing = ref(null)
-const previousRequest=ref(null), requests=ref([]), shared=ref(false), savedDraft=ref(null), groups=ref({}), editingMode=ref(false)
-let active = true
-async function refreshRequests(){
-  requests.value=(await api.proposals(id)).items
+const props=defineProps({project:Object,focus:Object})
+const emit=defineEmits(['saved','close'])
+const id=props.project.id
+const snapshot=ref(null), requests=ref([]), edits=ref({}), reason=ref(''), draft=ref(null), prior=ref(null)
+const tab=ref('terms'), shared=ref(false), history=ref(''), query=ref(''), center=ref(''), trail=ref([]), map=ref(false)
+const form=ref(null), drawer=ref(null), basket=ref(false), checked=ref([]), issues=ref([]), cursor=ref(0)
+const busy=ref(false),error=ref(''),notice=ref(''),savedState=ref(''),pendingLeave=ref(null)
+const rows=computed(()=>applyEntries(snapshot.value?.rows||[],edits.value))
+const parents=computed(()=>[...new Set([...props.project.core_keywords,...rows.value.map(e=>e.row.parent_keyword)])])
+const visible=computed(()=>{
+ const q=query.value.trim().toLowerCase()
+ return rows.value.filter(e=>q?[e.row,e.before].some(r=>r&&pathOf(r).toLowerCase().includes(q)):e.row.parent_keyword===center.value)
+})
+const changes=computed(()=>rows.value.filter(r=>edits.value[r.key]))
+const own=computed(()=>requests.value.filter(p=>p.mine))
+const actionable=computed(()=>own.value.filter(p=>!own.value.some(s=>s.events.some(e=>e.action==='接续修改申请 '+p.id))))
+const needsReview=computed(()=>actionable.value.reduce((n,p)=>n+(p.status==='partial'?p.items.filter(i=>i.decision==='approve').length:0),0))
+const returned=computed(()=>actionable.value.reduce((n,p)=>n+(['returned','published'].includes(p.status)?p.items.filter(i=>i.decision==='return').length:0),0))
+const state=()=>JSON.stringify([serialize(edits.value),reason.value])
+const unsaved=computed(()=>!!(form.value&&differences(form.value.initial,form.value.value).length)||(changes.value.length>0||draft.value)&&state()!==savedState.value)
+async function afterReview(){
+ if(!unsaved.value&&!changes.value.length)await load(history.value,shared.value)
+ else await refresh()
 }
-
-const previewGroups=computed(()=>parents.value.map(parent=>{
-  const terms=rows.value.filter(r=>r.parent_keyword===parent)
-  return {parent,expression:[parent,...terms.filter(r=>r.relation==='synonym').map(r=>r.term)].join(' OR '),
-    extensions:terms.filter(r=>r.relation!=='synonym').map(r=>r.term)}
+const issue=computed(()=>issues.value.find(i=>i.key===form.value?.key))
+const preview=computed(()=>[...new Set(changes.value.map(e=>e.row.parent_keyword))].map(word=>{
+ const terms=rows.value.filter(e=>e.after?.parent_keyword===word)
+ return {word,main:[word,...terms.filter(e=>e.after.relation==='synonym').map(e=>e.after.term)].join(' OR '),
+ extra:terms.filter(e=>e.after.relation!=='synonym').map(e=>e.after.term).join('、')}
 }))
-const previous = computed(()=>new Map((snapshot.value?.rows||[]).map(r=>[r.id,r])))
-const parents = computed(()=>[...new Set([...props.project.core_keywords,...rows.value.map(r=>r.parent_keyword)])])
-const visible = computed(()=>{
-  const search=query.value.trim().toLowerCase()
-  return rows.value.filter(r=>r===editing.value||((!parent.value||parent.value===r.parent_keyword)&&
-    [r.parent_keyword,r.term,r.definition,r.source_position,relations[r.relation]].some(v=>v.toLowerCase().includes(search))))
-})
-const changes = computed(()=>{
-  const result=[]
-  const kept=new Set()
-  for(const row of rows.value){
-    const original=previous.value.get(row.id)
-    if(original)kept.add(row.id)
-    if(original&&fields.every(key=>original[key]===row[key]))continue
-    const values=Object.fromEntries(fields.map(key=>[key,row[key].trim()]))
-    result.push(original?{op:'update',id:row.id,...values}:{op:'add',...values})
-  }
-  for(const id of previous.value.keys())if(!kept.has(id))result.push({op:'remove',id})
-  return result
-})
-const dirty = computed(()=>changes.value.length>0)
-const invalid = computed(()=>rows.value.some(r=>!r.term.trim()||!r.parent_keyword.trim()||!r.source_position.trim()))
-const labels = {add:'新增',update:'修改',remove:'移除'}
-const describe = row=>[row.parent_keyword,relations[row.relation],row.term].join(' → ')
-const date = value=>new Date(value).toLocaleString('zh-CN',{hour12:false})
-const current = computed(()=>snapshot.value?.history.find(h=>h.version===snapshot.value.version))
-function apply(data){
-  snapshot.value=data
-  rows.value=data.rows.map(r=>({...r}))
-  editing.value=null
-  reason.value=''
-  version.value=''
-  parent.value=''
-  query.value=''
-  previousRequest.value=null
-  savedDraft.value=null
-  groups.value={}
+function reset(data){
+ snapshot.value=data;edits.value={};form.value=null;reason.value='';draft.value=null;prior.value=null
+ issues.value=[];cursor.value=0;checked.value=[];basket.value=false;query.value='';trail.value=[]
+ center.value=parents.value[0]||'';savedState.value=state()
 }
-async function load(target='',scope=shared.value){
-  if(busy.value)return
-  if(dirty.value&&!window.confirm('放弃本次未保存的修改？'))return
-  busy.value=true
-  error.value=''
-  try{
-    const data=await api.graph(id,target,scope)
-    if(!active)return
-    apply(data)
-    shared.value=scope
-    await refreshRequests()
-    version.value=target
-    notice.value=''
-    if(!target)emit('saved',data)
-  }catch(e){error.value=e.message}
-  finally{busy.value=false}
+async function refresh(){requests.value=(await api.proposals(id)).items}
+async function load(version='',scope=shared.value){
+ busy.value=true;error.value=''
+ try{
+  const data=await api.graph(id,version,scope);reset(data);shared.value=scope;history.value=version
+  if(!version)emit('saved',data)
+  await refresh()
+ }catch(e){error.value=e.message}finally{busy.value=false}
+}
+function safeLeave(fn){
+ if(busy.value)return
+ if(unsaved.value){pendingLeave.value=fn;return}
+ fn()
+}
+defineExpose({safeLeave})
+function leave(){const next=pendingLeave.value;pendingLeave.value=null;next?.()}
+function beforeUnload(event){if(unsaved.value){event.preventDefault();event.returnValue=''}}
+function changeCenter(word){trail.value=[];center.value=word;query.value=''}
+function follow(word){trail.value.push(center.value);center.value=word}
+function focusPanel(){
+ nextTick(()=>{
+  if(!drawer.value)return
+  if(!drawer.value.open)drawer.value.showModal()
+  drawer.value.querySelector(issue.value?.field?'[name="'+issue.value.field+'"]':'input')?.focus()
+ })
+}
+function open(e){
+ const row=e.after||e.before
+ form.value={key:e.key,value:{...row},initial:{...row},removed:!e.after}
+ error.value=''
+ focusPanel()
 }
 function add(){
-  const row={parent_keyword:parent.value||props.project.core_keywords[0]||'',term:'',relation:'synonym',
-    definition:'',source_position:'项目手动录入',local:crypto.randomUUID()}
-  rows.value.unshift(row)
-  editing.value=rows.value[0]
+ const row={parent_keyword:center.value||'',term:'',relation:'synonym',definition:'',source_position:''}
+ open({key:crypto.randomUUID(),after:row})
 }
-function remove(row){
-  rows.value=rows.value.filter(r=>r!==row)
-  if(editing.value===row)editing.value=null
+function stage(){
+ if(!form.value)return true
+ const {key,value}=form.value, after=valuesOf(value)
+ if(!after.parent_keyword||!after.term||!after.source_position||after.term.toLowerCase()===after.parent_keyword.toLowerCase()){
+  error.value='请填写核心词、不同的关联词和来源依据。';return false
+ }
+ const before=snapshot.value.rows.find(r=>r.id===key)||null
+ if(before&&!differences(before,after).length)delete edits.value[key]
+ else edits.value[key]={before,after,group:edits.value[key]?.group||''}
+ form.value=null;error.value='';notice.value='已更新本次修改';return true
 }
-const groupKey=c=>c.id||JSON.stringify([c.parent_keyword,c.term])
+function remove(){
+ const key=form.value.key,before=snapshot.value.rows.find(r=>r.id===key)
+ if(before)edits.value[key]={before,after:null,group:edits.value[key]?.group||''}
+ else delete edits.value[key]
+ form.value=null
+}
+function undo(key){issues.value=issues.value.filter(i=>i.key!==key);delete edits.value[key];checked.value=checked.value.filter(k=>k!==key)}
+function group(){
+ let n=1;const used=Object.values(edits.value).map(e=>e.group)
+ while(used.includes('关联组 '+n))n++
+ for(const k of checked.value)edits.value[k].group='关联组 '+n
+ checked.value=[]
+}
 async function save(action){
-  if(busy.value||!dirty.value||invalid.value||(action==='submit'&&!reason.value.trim()))return
-  busy.value=true
-  error.value=''
-  try{
-    const result=await api.propose(id,{action,shared:shared.value,previous:previousRequest.value,id:savedDraft.value?.id,revision:savedDraft.value?.revision,
-      fingerprint:snapshot.value.fingerprint,changes:changes.value,groups:changes.value.map(c=>groups.value[groupKey(c)]||''),reason:reason.value})
-    if(!active)return
-    if(action==='save')savedDraft.value=result
-    else apply(await api.graph(id,'',shared.value))
-    await refreshRequests()
-    notice.value=action==='save'?'草稿已保存，可在“我的修改”中继续。':'已提交，等待后台审核。'
-  }catch(e){error.value=e.message}
-  finally{busy.value=false}
+ if(busy.value)return false
+ if(form.value&&!stage())return false
+ if(!changes.value.length){error.value='请先加入至少一项修改。';return false}
+ busy.value=true;error.value=''
+ try{
+  const result=await api.propose(id,{action,shared:shared.value,previous:prior.value,id:draft.value?.id,
+   revision:draft.value?.revision,fingerprint:snapshot.value.fingerprint,...serialize(edits.value),reason:reason.value})
+  if(action==='save'){draft.value=result;savedState.value=state()}
+  else {reset(await api.graph(id,'',shared.value));tab.value='mine'}
+  await refresh();notice.value=action==='save'?'草稿已保存，可在“我的修改”中继续。':'已提交审核。'
+  return true
+ }catch(e){error.value=e.message;return false}finally{busy.value=false}
+}
+function openIssue(index){
+ cursor.value=index
+ const e=rows.value.find(e=>e.key===issues.value[index]?.key)
+ if(e)open(e)
 }
 async function resume(item){
-  if(busy.value||(dirty.value&&!window.confirm('放弃当前未保存的编辑？')))return
-  busy.value=true
-  try{
-    const data=await api.graph(id,'',item.shared)
-    apply(data)
-    shared.value=item.shared
-    editingMode.value=true
-    reason.value=item.reason
-    if(item.status==='draft')savedDraft.value=item
-    else previousRequest.value=item.id
-    for(const entry of item.items){
-      if(['returned','published'].includes(item.status)&&entry.decision!=='return')continue
-      const c=entry.change, old=entry.before
-      const row=rows.value.find(r=>r.id===old?.id||(old&&r.parent_keyword===old.parent_keyword&&r.term===old.term))
-      if(c.op==='remove'){if(row)remove(row)}
-      else if(row)Object.assign(row,Object.fromEntries(fields.map(f=>[f,c[f]])))
-      else rows.value.push({...c,id:undefined,local:crypto.randomUUID()})
-      groups.value[groupKey(row?{id:row.id}:c)]=entry.group
-    }
-    notice.value='请核对当前词条和修改内容后提交。'
-  }catch(e){error.value=e.message}finally{busy.value=false}
-}
-async function updated(){
-  await refreshRequests()
-  if(!dirty.value)await load()
+ await load('',item.shared)
+ if(error.value)return
+ tab.value='terms';reason.value=item.reason
+ if(item.status==='draft')draft.value=item
+ else prior.value=item.id
+ for(const entry of item.items){
+  if(['published','returned'].includes(item.status)&&entry.decision!=='return')continue
+  const c=entry.change,old=entry.before
+  const before=old?snapshot.value.rows.find(r=>r.id===old.id||(r.parent_keyword===old.parent_keyword&&r.term===old.term)):null
+  if(c.op==='remove'&&!before)continue
+  const key=before?.id||crypto.randomUUID()
+  edits.value[key]={before,after:c.op==='remove'?null:valuesOf(c),group:entry.group}
+  if(entry.decision==='return')issues.value.push({key,field:entry.field||'source_position',note:entry.note})
+ }
+ if(draft.value)savedState.value=state()
+ if(issues.value.length)openIssue(0)
+ else basket.value=true
 }
 onMounted(async()=>{
-  const draft=props.drafts[id]
-  if(!draft){
-    await load()
-    if(props.focus){
-      const matches=r=>r.id===props.focus.id||(r.term===props.focus.term&&r.parent_keyword===props.focus.parent_keyword)
-      if(!rows.value.some(matches))await load('',true)
-      query.value=props.focus.term
-      editingMode.value=true
-      editing.value=rows.value.find(matches)
-    }
-    return
-  }
-  snapshot.value=draft.snapshot
-  rows.value=draft.rows; reason.value=draft.reason; shared.value=draft.shared
-  previousRequest.value=draft.previousRequest; savedDraft.value=draft.savedDraft; groups.value=draft.groups; editingMode.value=true
-  await refreshRequests()
+ window.addEventListener('beforeunload',beforeUnload)
+ await load()
+ if(props.focus&&snapshot.value){
+  const match=e=>e.row.id===props.focus.id||(e.row.term===props.focus.term&&e.row.parent_keyword===props.focus.parent_keyword)
+  if(!rows.value.some(match))await load('',true)
+  const entry=rows.value.find(match)
+  if(entry){center.value=entry.row.parent_keyword;open(entry)}
+  else notice.value='这条历史关系已变更，可搜索当前词表。'
+ }
 })
-onBeforeUnmount(()=>{
-  active=false
-  if(dirty.value)props.drafts[id]={snapshot:snapshot.value,rows:rows.value,reason:reason.value,
-    shared:shared.value,previousRequest:previousRequest.value,savedDraft:savedDraft.value,groups:groups.value}
-  else delete props.drafts[id]
-})
+onBeforeUnmount(()=>window.removeEventListener('beforeunload',beforeUnload))
 </script>
-
 <template>
-  <section class="card graph" aria-label="知识图谱管理">
-    <div class="bar">
-      <h2>项目知识图谱</h2>
-      <button class="secondary" @click="emit('close')">返回研究范围与检索草稿</button>
-    </div>
-    <p>修改提交后由指定审核人核对。审核期间可在下方预览拟用词。</p>
-    <p v-if="dirty" role="status">有 {{changes.length}} 项修改待保存。切换页面后可以继续编辑，刷新前请保存。</p>
-    <p v-if="error" role="alert" class="form-error">{{error}}</p>
-    <p v-if="notice" role="status">{{notice}}</p>
-    <p v-if="busy" role="status">正在同步图谱…</p>
-    <button v-if="!snapshot&&!busy" class="secondary" @click="load()">重新读取</button>
-    <template v-if="snapshot">
-      <div class="bar"><button :disabled="busy||!shared" @click="load('',false)">项目图谱</button><button :disabled="busy||shared" @click="load('',true)">共享图谱</button>
-      <button v-if="snapshot.editable" class="primary" @click="editingMode=true">编辑图谱</button></div>
-      <details><summary>我的修改与项目审核进度（{{requests.length}}）</summary>
-        <GraphRequest v-for="item in requests" :key="item.id+'-'+item.revision" :item="item" @updated="updated" @resume="resume"/>
-      </details>
-      <div class="bar">
-        <b>{{version?'历史版本 · 只读':snapshot.editable?'当前版本':'当前版本 · 只读'}} · {{rows.length}} 条关系</b>
-        <small>{{current?.created_at?date(current.created_at):snapshot.version||'尚未建立图谱'}}</small>
-        <button class="secondary" :disabled="busy" @click="load()">{{version?'回到当前版本':'重新读取'}}</button>
-        <button v-if="snapshot.editable&&editingMode" class="primary" :disabled="busy" @click="add">＋ 新增词条</button>
-      </div>
-      <div class="bar filters">
-        <label>原关键词<select v-model="parent"><option value="">全部关键词</option><option v-for="p in parents" :key="p">{{p}}</option></select></label>
-        <label>筛选词条<input type="search" v-model="query" placeholder="输入关键词、关系或来源"></label>
-        <span>显示 {{visible.length}} 条</span>
-      </div>
-      <datalist id="graph-parents"><option v-for="p in parents" :key="p" :value="p"/></datalist>
-      <p v-if="!visible.length">{{rows.length?'没有匹配的词条。':'图谱为空。可从项目关键词开始添加同义词或下位词。'}}</p>
-      <article v-for="row in visible" :key="row.id||row.local">
-        <fieldset v-if="editing===row" :disabled="busy">
-          <div class="bar">
-            <label>原关键词<input v-model="row.parent_keyword" list="graph-parents" maxlength="200"></label>
-            <label>关系<select v-model="row.relation"><option v-for="(label,key) in relations" :key="key" :value="key">{{label}}</option></select></label>
-            <label>关联词<input v-model="row.term" maxlength="200" placeholder="填写关联词"></label>
-          </div>
-          <label>来源或依据<input v-model="row.source_position" maxlength="500"></label>
-          <label>说明<textarea v-model="row.definition" rows="2" maxlength="4000" placeholder="注明适用范围或词义区别"></textarea></label>
-          <button class="secondary" @click="editing=null">收起编辑</button>
-          <button class="text-button" @click="remove(row)">移除词条</button>
-        </fieldset>
-        <div v-else class="bar">
-          <div class="edge"><b>{{row.parent_keyword}}</b><span>→ {{relations[row.relation]}} →</span><b>{{row.term}}</b></div>
-          <button v-if="snapshot.editable&&editingMode" class="secondary" :disabled="busy" @click="editing=row">编辑</button>
-          <button v-if="snapshot.editable&&editingMode" class="text-button" :disabled="busy" @click="remove(row)">移除</button>
-        </div>
-        <details v-if="editing!==row"><summary>来源与说明</summary><p>{{row.source_position}} · {{row.license||'项目手动录入'}}</p><p>{{row.definition}}</p></details>
-      </article>
-      <div v-if="dirty" class="save">
-        <details><summary>核对 {{changes.length}} 项修改</summary>
-          <p v-for="(change,index) in changes" :key="index">
-            {{labels[change.op]}} · {{change.id?describe(previous.get(change.id)):''}}
-            {{change.op==='update'?'改为':''}} {{change.op!=='remove'?describe(change):''}}
-            <label>须一起审核的修改可填相同组名<input v-model="groups[groupKey(change)]" maxlength="100"></label>
-          </p>
-        </details>
-        <details><summary>预览修改后的推荐词组合</summary><p v-for="g in previewGroups" :key="g.parent">{{g.expression}}<small v-if="g.extensions.length"> · 可单独补查：{{g.extensions.join('、')}}</small></p></details>
-        <label>修改原因<input v-model="reason" maxlength="500" placeholder="例如，修正术语译名"></label>
-        <small v-if="invalid">请补齐原关键词、关联词和来源。</small>
-        <button class="secondary" :disabled="busy" @click="load()">撤销本次修改</button>
-        <button class="secondary" :disabled="busy||invalid" @click="save('save')">保存草稿</button>
-        <button class="primary" :disabled="busy||invalid||!reason.trim()" @click="save('submit')">提交审核</button>
-        <p v-if="error" role="alert">{{error}}</p>
-      </div>
-      <details class="history">
-        <summary>版本历史（{{snapshot.history.length}}）</summary>
-        <div class="bar" v-for="item in snapshot.history" :key="item.version">
-          <span>{{item.created_at?date(item.created_at):item.version}} · {{item.actor}} {{item.reason}}</span>
-          <button class="secondary" :disabled="busy||item.version===snapshot.version" @click="load(item.version)">查看版本</button>
-        </div>
-      </details>
-    </template>
-  </section>
-</template>
-
+<section class="card graph">
+ <header class="bar"><h2>知识图谱</h2><button @click="safeLeave(()=>emit('close'))">返回检索草稿</button></header>
+ <nav class="bar tabs" aria-label="图谱工作区"><button :aria-pressed="tab==='terms'" @click="tab='terms'">项目词表</button>
+ <button :aria-pressed="tab==='mine'" @click="tab='mine';refresh().catch(e=>error=e.message)">我的修改 <small v-if="returned">{{returned}} 项需补充</small> <small v-if="needsReview">{{needsReview}} 项待确认</small></button></nav>
+ <p v-if="error" role="alert" class="form-error">{{error}}</p><p v-if="notice" role="status">{{notice}}</p>
+ <template v-if="tab==='mine'">
+ <p v-if="!own.length">你还没有保存草稿或提交修改。</p>
+ <GraphRequest v-for="p in own" :key="p.id+p.revision" :item="p" @resume="safeLeave(()=>resume(p))" @updated="afterReview"/>
+ <details v-if="requests.some(p=>!p.mine)"><summary>项目其他成员的审核进度</summary><GraphRequest v-for="p in requests.filter(p=>!p.mine)" :key="p.id+p.revision" :item="p" @updated="afterReview"/></details>
+ </template>
+ <template v-else-if="snapshot">
+ <div class="bar tools"><input aria-label="搜索全部词条" type="search" v-model="query" placeholder="搜索核心词或关联词">
+ <select aria-label="词表范围" :value="shared?'shared':'project'" @change="e=>{const s=e.target.value==='shared';e.target.value=shared?'shared':'project';safeLeave(()=>load('',s))}"><option value="project">本项目图谱</option><option value="shared">共享图谱</option></select></div>
+ <p v-if="history">历史版本 · 只读 <button @click="load()">返回当前版本</button></p>
+ <div class="layout"><aside><h3>核心词</h3><button v-for="p in parents" :aria-pressed="center===p" @click="changeCenter(p)" :key="p">{{p}}</button></aside>
+ <main><div class="bar"><h3>{{query?'全部匹配关系':center||'词条'}}</h3>
+ <button v-if="issues.length" @click="openIssue(Math.min(cursor,issues.length-1))">继续处理退回项</button><button v-if="!query" @click="map=!map">{{map?'返回列表':'查看关系图'}}</button>
+ <button v-if="snapshot.editable" @click="add">新增关系</button></div>
+ <template v-if="map&&!query"><button v-if="trail.length" @click="center=trail.pop()">返回{{trail.at(-1)}}</button>
+ <GraphNeighborhood :rows="rows" :center="center" @open="open" @center="follow"/></template>
+ <template v-else><p v-if="!visible.length">没有匹配的关系。</p><section v-for="(label,type) in relations" :key="type">
+ <template v-if="visible.some(e=>e.row.relation===type)"><h4>{{label}}</h4><button class="term" v-for="e in visible.filter(e=>e.row.relation===type)" :key="e.key" @click="open(e)">
+ {{pathOf(e.row)}} <small v-if="edits[e.key]">{{!e.after?'拟移除':!e.before?'拟新增':'待提交'}}<template v-if="e.before&&e.after"> · {{differences(e.before,e.after).map(k=>fields[k]+'：'+fieldValue(e.before,k)+' → '+fieldValue(e.after,k)).join('；')}}</template></small></button></template></section></template>
+ </main></div>
+ <details class="history"><summary>版本历史</summary><button v-for="h in snapshot.history" :key="h.version" @click="safeLeave(()=>load(h.version))">{{h.created_at?new Date(h.created_at).toLocaleDateString():h.version}} · {{h.reason}}</button></details>
+ </template>
+ <button v-else :disabled="busy" @click="load()">重新读取词表</button>
+ <div v-if="snapshot?.editable&&tab==='terms'" class="basket"><button :aria-expanded="basket" @click="basket=!basket">本次修改（{{changes.length}}）</button>
+ <section v-if="basket"><p v-if="!changes.length">编辑关系后，点击“加入本次修改”。</p>
+ <div class="bar" v-for="e in changes" :key="e.key"><input type="checkbox" :aria-label="'一起审核 '+e.row.term" :value="e.key" v-model="checked">
+ <span>{{!e.after?'拟移除':!e.before?'拟新增':'拟修改'}} · {{pathOf(e.row)}} {{e.group}}</span>
+ <small v-if="e.before&&e.after">{{differences(e.before,e.after).map(k=>fields[k]+'：'+fieldValue(e.before,k)+' → '+fieldValue(e.after,k)).join('；')}}</small>
+ <button @click="open(e)">编辑</button><button @click="undo(e.key)">撤销此项</button><button v-if="e.group" @click="edits[e.key].group=''">移出关联组</button></div>
+ <button v-if="checked.length>=2" @click="group">一起审核所选项</button>
+ <template v-if="changes.length"><details><summary>预览推荐词组合</summary><p v-for="g in preview" :key="g.word">{{g.main}} <small v-if="g.extra">可补查：{{g.extra}}</small></p></details>
+ <label>修改原因<input maxlength="500" v-model="reason"></label><button :disabled="busy" @click="save('save')">保存草稿</button> <button class="primary" :disabled="busy||!reason.trim()" @click="save('submit')">提交审核</button></template></section></div>
+ <dialog v-if="form" @cancel.prevent="form=null" ref="drawer" class="panel" aria-label="关系详情">
+ <header class="bar"><h3>{{form.initial.term?pathOf(form.initial):'新增关系'}}</h3><button @click="form=null">取消</button></header>
+ <p v-if="issue">退回补充 · 第 {{cursor+1}} 条，共 {{issues.length}} 条 <button v-if="issues.length>1" @click="openIssue((cursor+1)%issues.length)">跳到下一条</button></p>
+ <fieldset :disabled="!snapshot.editable"><label v-for="(title,k) in fields" :key="k">{{title}}
+ <select v-if="k==='relation'" :name="k" v-model="form.value[k]"><option v-for="(l,t) in relations" :value="t">{{l}}</option></select>
+ <textarea v-else-if="k==='definition'" :name="k" v-model="form.value[k]" rows="2" maxlength="4000"></textarea>
+ <input v-else :name="k" v-model="form.value[k]" :maxlength="k==='source_position'?500:200">
+ <small v-if="issue?.field===k" class="feedback">审核意见：{{issue.note}}</small></label></fieldset>
+ <p v-if="error" role="alert">{{error}}</p>
+ <div class="bar" v-if="snapshot.editable"><button class="primary" @click="stage">加入本次修改</button><button v-if="form.initial.term" @click="remove">拟移除关系</button>
+ <button v-if="issue&&issues.length>1" @click="stage()&&openIssue((cursor+1)%issues.length)">保存并看下一条</button></div></dialog>
+ <dialog v-if="pendingLeave" open class="panel guard" aria-label="未保存的修改"><h3>离开前保存本次修改？</h3><p v-if="error">{{error}}</p>
+ <button :disabled="busy" @click="async()=>{if(await save('save'))leave()}">保存草稿并离开</button> <button @click="leave">放弃修改</button> <button @click="pendingLeave=null">继续编辑</button></dialog>
+</section></template>
 <style scoped>
-.graph{container-type:inline-size;overflow-wrap:anywhere}
-.bar,.edge{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
-.bar h2,.edge{flex:1;margin:0}
-.bar label{flex:1 1 170px;margin:6px 0}
-select{font:inherit;border:1px solid #cbd8d1;border-radius:9px;padding:11px;color:var(--ink);background:white}
-.filters{margin:12px 0}
-article{border-top:1px solid var(--line);padding:12px 0}
-.edge{min-width:180px}
-.edge span,small,details{color:var(--green-2);font-size:14px}
-details p{margin:8px 0}
-summary{cursor:pointer}
-fieldset{border:0;padding:0;margin:0;min-width:0}
-.save{padding:16px;background:#edf5ef;border-radius:10px;margin:12px 0}
-.save button{margin:6px 8px 0 0}
-.history{margin-top:18px}
-.history .bar{margin-top:10px;justify-content:space-between}
-@container (max-width:480px){.edge{flex-basis:100%}.bar label{flex-basis:100%}}
+.graph{container-type:inline-size;overflow-wrap:anywhere}.bar{display:flex;align-items:center;flex-wrap:wrap;gap:8px}.bar h2,.bar h3{margin:0 auto 0 0}.tabs{border-bottom:1px solid var(--line);padding:16px 0}.graph button,.graph select{font:inherit;border:1px solid #c4d3cd;border-radius:8px;padding:7px 12px;background:white;color:#234e44;cursor:pointer}.graph button:disabled{opacity:.5}.graph button[aria-pressed=true],.graph .primary{background:#16483e;color:white}.tools{margin:16px 0}.tools input{flex:1;min-width:12ch}.layout{display:grid;grid-template-columns:minmax(120px,21%) 1fr;gap:20px}.layout aside{border-right:1px solid var(--line);padding-right:12px}.layout aside button{display:block;margin:5px 0}.layout main{min-width:0}.layout h3{margin-top:0}.layout h4{margin:16px 0 4px}.term{display:block;text-align:left;margin:4px 0}.term small,.feedback{display:block}.history{font-size:13px;margin:14px 0}.history button{display:block}.basket{position:sticky;bottom:0;z-index:2;margin-top:12px;background:#edf5ef;padding:10px;border:1px solid #c5d9ce;border-radius:10px}.basket section{max-height:45vh;overflow:auto}.basket .bar{padding:8px 0;border-bottom:1px solid var(--line)}.basket input[type=checkbox]{width:auto}.panel{position:fixed;inset:auto 12px 12px auto;width:min(440px,calc(100vw - 24px));max-height:85vh;overflow:auto;border:1px solid #adc1b7;border-radius:12px;padding:18px;z-index:20;box-shadow:0 10px 50px #143a343b;color:var(--ink);background:white}.guard{z-index:25}.panel::backdrop{background:#173a333d}.panel fieldset{border:0;padding:0}.feedback{color:#8e4417}.panel h3{font-size:17px}.history summary,summary{cursor:pointer}@container(max-width:580px){.layout{display:block}.layout aside{border:0;margin-bottom:12px}.layout aside button{display:inline-block;margin-right:4px}.tools input{width:100%}}
 </style>

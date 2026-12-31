@@ -187,6 +187,11 @@ def decide(request, proposal_id):
                 invalid("请选择审核结论")
             choice = result["decision"]
             item.update(decision=choice, note=text(result.get("note", ""), "审核意见", 500, choice != "approve"))
+            if choice == "return":
+                field = result.get("field", "source_position")
+                if field not in FIELDS:
+                    invalid("请选择需要补充的字段")
+                item["field"] = field
             group = item["group"]
             if group and grouped.setdefault(group, choice) != choice:
                 invalid("同一关联组必须采用相同结论")
