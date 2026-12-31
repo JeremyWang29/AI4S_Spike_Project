@@ -1,12 +1,12 @@
 <script setup>
 import {computed,ref,watch} from 'vue'
-import {relations,pathOf} from '../graphTerms.js'
+import {relations,pathOf,conceptRows} from '../graphTerms.js'
 const props=defineProps({rows:Array,center:String})
 const emit=defineEmits(['open','center'])
 const expanded=ref({})
 watch(()=>props.center,()=>expanded.value={})
 const branches=computed(()=>Object.entries(relations).map(([key,label])=>({
- key,label,edges:props.rows.filter(e=>e.row.relation===key&&(e.row.parent_keyword===props.center||e.row.term===props.center))
+ key,label,edges:conceptRows(props.rows.filter(e=>e.row.relation===key&&(e.row.parent_keyword===props.center||e.row.term===props.center)))
 })).filter(g=>g.edges.length))
 const neighbor=e=>e.row.parent_keyword===props.center?e.row.term:e.row.parent_keyword
 </script>
@@ -16,8 +16,8 @@ const neighbor=e=>e.row.parent_keyword===props.center?e.row.term:e.row.parent_ke
  <div class="branches"><section v-for="g in branches" :key="g.key" class="branch">
   <button class="branch-title" :aria-expanded="!!expanded[g.key]" @click="expanded[g.key]=!expanded[g.key]">{{g.label}} · {{g.edges.length}} {{expanded[g.key]?'−':'＋'}}</button>
   <div v-if="expanded[g.key]" v-for="e in g.edges" :key="e.key" class="edge">
-   <button :aria-label="pathOf(e.row)" @click="emit('open',e)">{{e.row.parent_keyword===center?'→':'←'}} {{g.label}}</button>
-   <button @click="emit('open',e)">{{neighbor(e)}}</button>
+   <button :aria-label="pathOf(e.row)" @click="emit('open',e.entries[0])">{{e.row.parent_keyword===center?'→':'←'}} {{g.label}}</button>
+   <button v-for="word in e.entries" :key="word.key" :aria-label="pathOf(word.row)" @click="emit('open',word)">{{neighbor(word)}}</button>
    <button class="recenter" @click="emit('center',neighbor(e))">以{{neighbor(e)}}为中心查看</button>
   </div>
  </section></div>

@@ -1,7 +1,7 @@
 <script setup>
 import {computed,nextTick,onMounted,onBeforeUnmount,ref} from 'vue'
 import {api} from '../api.js'
-import {relations,fields,pathOf,fieldValue,differences,valuesOf,applyEntries,serialize} from '../graphTerms.js'
+import {relations,fields,pathOf,fieldValue,differences,valuesOf,applyEntries,serialize,conceptRows} from '../graphTerms.js'
 import GraphRequest from './GraphRequest.vue'
 import GraphNeighborhood from './GraphNeighborhood.vue'
 
@@ -16,7 +16,7 @@ const rows=computed(()=>applyEntries(snapshot.value?.rows||[],edits.value))
 const parents=computed(()=>[...new Set([...props.project.core_keywords,...rows.value.map(e=>e.row.parent_keyword)])])
 const visible=computed(()=>{
  const q=query.value.trim().toLowerCase()
- return rows.value.filter(e=>q?[e.row,e.before].some(r=>r&&pathOf(r).toLowerCase().includes(q)):e.row.parent_keyword===center.value)
+ return conceptRows(rows.value).filter(card=>q?card.entries.some(e=>[e.row,e.before].some(r=>r&&pathOf(r).toLowerCase().includes(q))):card.row.parent_keyword===center.value)
 })
 const changes=computed(()=>rows.value.filter(r=>edits.value[r.key]))
 const own=computed(()=>requests.value.filter(p=>p.mine))
@@ -173,8 +173,10 @@ onBeforeUnmount(()=>window.removeEventListener('beforeunload',beforeUnload))
  <template v-if="map&&!query"><button v-if="trail.length" @click="center=trail.pop()">返回{{trail.at(-1)}}</button>
  <GraphNeighborhood :rows="rows" :center="center" @open="open" @center="follow"/></template>
  <template v-else><p v-if="!visible.length">没有匹配的关系。</p><section v-for="(label,type) in relations" :key="type">
- <template v-if="visible.some(e=>e.row.relation===type)"><h4>{{label}}</h4><button class="term" v-for="e in visible.filter(e=>e.row.relation===type)" :key="e.key" @click="open(e)">
- {{pathOf(e.row)}} <small v-if="edits[e.key]">{{!e.after?'拟移除':!e.before?'拟新增':'待提交'}}<template v-if="e.before&&e.after"> · {{differences(e.before,e.after).map(k=>fields[k]+'：'+fieldValue(e.before,k)+' → '+fieldValue(e.after,k)).join('；')}}</template></small></button></template></section></template>
+ <template v-if="visible.some(e=>e.row.relation===type)"><h4>{{label}}</h4><div class="concept-line" v-for="card in visible.filter(e=>e.row.relation===type)" :key="card.key">
+ <span>{{card.row.parent_keyword}} → {{label}} →</span>
+ <button v-for="e in card.entries" :key="e.key" :aria-label="pathOf(e.row)" @click="open(e)">{{e.row.term}}
+ <small v-if="edits[e.key]">{{!e.after?'拟移除':!e.before?'拟新增':'待提交'}}<template v-if="e.before&&e.after"> · {{differences(e.before,e.after).map(k=>fields[k]+'：'+fieldValue(e.before,k)+' → '+fieldValue(e.after,k)).join('；')}}</template></small></button></div></template></section></template>
  </main></div>
  <details class="history"><summary>版本历史</summary><button v-for="h in snapshot.history" :key="h.version" @click="safeLeave(()=>load(h.version))">{{h.created_at?new Date(h.created_at).toLocaleDateString():h.version}} · {{h.reason}}</button></details>
  </template>
@@ -203,5 +205,5 @@ onBeforeUnmount(()=>window.removeEventListener('beforeunload',beforeUnload))
  <button :disabled="busy" @click="async()=>{if(await save('save'))leave()}">保存草稿并离开</button> <button @click="leave">放弃修改</button> <button @click="pendingLeave=null">继续编辑</button></dialog>
 </section></template>
 <style scoped>
-.graph{container-type:inline-size;overflow-wrap:anywhere}.bar{display:flex;align-items:center;flex-wrap:wrap;gap:8px}.bar h2,.bar h3{margin:0 auto 0 0}.tabs{border-bottom:1px solid var(--line);padding:16px 0}.graph button,.graph select{font:inherit;border:1px solid #c4d3cd;border-radius:8px;padding:7px 12px;background:white;color:#234e44;cursor:pointer}.graph button:disabled{opacity:.5}.graph button[aria-pressed=true],.graph .primary{background:#16483e;color:white}.tools{margin:16px 0}.tools input{flex:1;min-width:12ch}.layout{display:grid;grid-template-columns:minmax(120px,21%) 1fr;gap:20px}.layout aside{border-right:1px solid var(--line);padding-right:12px}.layout aside button{display:block;margin:5px 0}.layout main{min-width:0}.layout h3{margin-top:0}.layout h4{margin:16px 0 4px}.term{display:block;text-align:left;margin:4px 0}.term small,.feedback{display:block}.history{font-size:13px;margin:14px 0}.history button{display:block}.basket{position:sticky;bottom:0;z-index:2;margin-top:12px;background:#edf5ef;padding:10px;border:1px solid #c5d9ce;border-radius:10px}.basket section{max-height:45vh;overflow:auto}.basket .bar{padding:8px 0;border-bottom:1px solid var(--line)}.basket input[type=checkbox]{width:auto}.panel{position:fixed;inset:auto 12px 12px auto;width:min(440px,calc(100vw - 24px));max-height:85vh;overflow:auto;border:1px solid #adc1b7;border-radius:12px;padding:18px;z-index:20;box-shadow:0 10px 50px #143a343b;color:var(--ink);background:white}.guard{z-index:25}.panel::backdrop{background:#173a333d}.panel fieldset{border:0;padding:0}.feedback{color:#8e4417}.panel h3{font-size:17px}.history summary,summary{cursor:pointer}@container(max-width:580px){.layout{display:block}.layout aside{border:0;margin-bottom:12px}.layout aside button{display:inline-block;margin-right:4px}.tools input{width:100%}}
+.graph{container-type:inline-size;overflow-wrap:anywhere}.bar{display:flex;align-items:center;flex-wrap:wrap;gap:8px}.bar h2,.bar h3{margin:0 auto 0 0}.tabs{border-bottom:1px solid var(--line);padding:16px 0}.graph button,.graph select{font:inherit;border:1px solid #c4d3cd;border-radius:8px;padding:7px 12px;background:white;color:#234e44;cursor:pointer}.graph button:disabled{opacity:.5}.graph button[aria-pressed=true],.graph .primary{background:#16483e;color:white}.tools{margin:16px 0}.tools input{flex:1;min-width:12ch}.layout{display:grid;grid-template-columns:minmax(120px,21%) 1fr;gap:20px}.layout aside{border-right:1px solid var(--line);padding-right:12px}.layout aside button{display:block;margin:5px 0}.layout main{min-width:0}.layout h3{margin-top:0}.layout h4{margin:16px 0 4px}.concept-line{display:flex;align-items:baseline;gap:4px 8px;flex-wrap:wrap;padding:6px 0;border-bottom:1px solid var(--line)}.concept-line span{font-size:13px;color:var(--green-2)}.concept-line button{border:0;padding:3px 5px;background:#f3f7f4}.concept-line small{display:block}.term{display:block;text-align:left;margin:4px 0}.term small,.feedback{display:block}.history{font-size:13px;margin:14px 0}.history button{display:block}.basket{position:sticky;bottom:0;z-index:2;margin-top:12px;background:#edf5ef;padding:10px;border:1px solid #c5d9ce;border-radius:10px}.basket section{max-height:45vh;overflow:auto}.basket .bar{padding:8px 0;border-bottom:1px solid var(--line)}.basket input[type=checkbox]{width:auto}.panel{position:fixed;inset:auto 12px 12px auto;width:min(440px,calc(100vw - 24px));max-height:85vh;overflow:auto;border:1px solid #adc1b7;border-radius:12px;padding:18px;z-index:20;box-shadow:0 10px 50px #143a343b;color:var(--ink);background:white}.guard{z-index:25}.panel::backdrop{background:#173a333d}.panel fieldset{border:0;padding:0}.feedback{color:#8e4417}.panel h3{font-size:17px}.history summary,summary{cursor:pointer}@container(max-width:580px){.layout{display:block}.layout aside{border:0;margin-bottom:12px}.layout aside button{display:inline-block;margin-right:4px}.tools input{width:100%}}
 </style>

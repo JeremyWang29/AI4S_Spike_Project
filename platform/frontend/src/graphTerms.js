@@ -20,3 +20,45 @@ export function serialize(edits){
     groups:entries.map(([,e])=>e.group||'')}
 }
 
+
+const hasChinese = term => /\p{Script=Han}/u.test(term)
+const english = term => /[a-z]/i.test(term) && !hasChinese(term)
+
+// Pair only opposite-language labels from the same indexed source entry.
+export function conceptRows(entries) {
+  const sources = new Map()
+  const cards = []
+  for (const entry of entries) {
+    const r = entry.row
+    const card = {row:r, key:entry.key, entries:[entry]}
+    cards.push(card)
+    if (!r.source_position?.match(/#[^#\s]+$/) || entry.before !== entry.after) continue
+    const key = JSON.stringify([r.parent_keyword,r.relation,r.graph_version,r.source_position])
+    if (!sources.has(key)) sources.set(key,[])
+    sources.get(key).push(card)
+  }
+  const hidden = new Set()
+  for (const group of sources.values()) {
+    if (group.length !== 2) continue
+    const zh = group.find(c=>hasChinese(c.row.term))
+    const en = group.find(c=>english(c.row.term))
+    if (zh && en) {
+      zh.entries.push(en.entries[0])
+      hidden.add(en.key)
+    }
+  }
+  // Fold a plural spelling only when the reviewed record explicitly identifies it.
+  const singulars = new Map()
+  const formKey = (r,word)=>JSON.stringify([r.parent_keyword,r.relation,r.graph_version,word.toLowerCase()])
+  for (const card of cards.filter(c=>!hidden.has(c.key))) {
+    for (const e of card.entries.filter(e=>english(e.row.term)&&e.before===e.after))
+      singulars.set(formKey(e.row,e.row.term),card)
+  }
+  for (const card of cards.filter(c=>!hidden.has(c.key)&&c.entries.length===1)) {
+    const r=card.row
+    if (!english(r.term)||!r.term.endsWith('s')||!r.definition?.includes('复数变体')||card.entries[0].before!==card.entries[0].after) continue
+    const singular=singulars.get(formKey(r,r.term.slice(0,-1)))
+    if (singular) { singular.entries.push(card.entries[0]); hidden.add(card.key) }
+  }
+  return cards.filter(c=>!hidden.has(c.key))
+}
