@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {conceptRows,applyEntries} from '../src/graphTerms.js'
+import {conceptRows,applyEntries,coreSubjects,newSynonym,serialize} from '../src/graphTerms.js'
 
 test('reviewed translations and explicit plural variants keep individually editable records',()=>{
   const row=(id,term,source,extra={})=>({id,term,source_position:source,graph_version:'V3',parent_keyword:'陶瓷刀片',relation:'synonym',...extra})
@@ -26,4 +26,17 @@ test('a narrower concept owns multiple synonym edges across scripts and evidence
    [child,'alumina-based insert','Al2O3 insert','Al2O3刀片'])
  assert.deepEqual(concept.aliases.map(e=>[e.row.parent_keyword,e.row.relation]),[[child,'synonym'],[child,'synonym']])
  assert.deepEqual(cards.find(c=>c.key==='c').aliases,[])
+})
+
+test('adding a synonym to a child preserves the core list through draft and publication',()=>{
+ const root='陶瓷刀片',child='氧化铝基刀片'
+ const base=[{id:'child',parent_keyword:root,relation:'narrower',term:child}]
+ const keywords=[root,'切削加工']
+ const alias={...newSynonym(child),term:'Al2O3刀片'}
+ const edits={local:{before:null,after:alias}}
+ for(const entries of [applyEntries(base,{}),applyEntries(base,edits),applyEntries([...base,{...alias,id:'published'}],{})]){
+   assert.deepEqual(coreSubjects(keywords,entries),keywords)
+ }
+ assert.deepEqual(serialize(edits).changes,[{op:'add',...alias}])
+ assert.deepEqual(coreSubjects([...keywords,child],applyEntries(base,edits)),[...keywords,child])
 })

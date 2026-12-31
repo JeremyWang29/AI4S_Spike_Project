@@ -13,6 +13,18 @@ export function applyEntries(base,edits){
   }
   return rows.map(r=>({...r,row:r.after||r.before}))
 }
+// Project keywords always remain selectable. Other graph roots can be
+// browsed directly, while concepts reached through an existing edge stay nested.
+export function coreSubjects(keywords, entries) {
+  const nested = new Set(entries.map(e=>e.row.term))
+  const roots = entries.map(e=>e.row.parent_keyword).filter(word=>!nested.has(word))
+  return [...new Set([...keywords,...roots])]
+}
+
+export function newSynonym(subject) {
+  return {parent_keyword:subject,relation:'synonym',term:'',definition:'',source_position:'研究者手动补充'}
+}
+
 export function serialize(edits){
   const entries=Object.entries(edits)
   return {changes:entries.map(([key,e])=>!e.after?{op:'remove',id:key}:e.before?

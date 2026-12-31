@@ -1,7 +1,7 @@
 <script setup>
 import {computed,nextTick,onMounted,onBeforeUnmount,ref} from 'vue'
 import {api} from '../api.js'
-import {relations,fields,pathOf,fieldValue,differences,valuesOf,applyEntries,serialize,conceptRows} from '../graphTerms.js'
+import {relations,fields,pathOf,fieldValue,differences,valuesOf,applyEntries,serialize,conceptRows,coreSubjects,newSynonym} from '../graphTerms.js'
 import GraphRequest from './GraphRequest.vue'
 import GraphNeighborhood from './GraphNeighborhood.vue'
 
@@ -13,7 +13,7 @@ const tab=ref('terms'), shared=ref(false), history=ref(''), query=ref(''), cente
 const form=ref(null), drawer=ref(null), basket=ref(false), checked=ref([]), issues=ref([]), cursor=ref(0)
 const busy=ref(false),error=ref(''),notice=ref(''),savedState=ref(''),pendingLeave=ref(null)
 const rows=computed(()=>applyEntries(snapshot.value?.rows||[],edits.value))
-const parents=computed(()=>[...new Set([...props.project.core_keywords,...rows.value.map(e=>e.row.parent_keyword)])])
+const parents=computed(()=>coreSubjects(props.project.core_keywords,rows.value))
 const visible=computed(()=>{
  const q=query.value.trim().toLowerCase()
  return conceptRows(rows.value).filter(card=>q?[...card.entries,...card.aliases].some(e=>[e.row,e.before].some(r=>r&&pathOf(r).toLowerCase().includes(q))):card.row.parent_keyword===center.value)
@@ -72,8 +72,12 @@ function open(e){
  error.value=''
  focusPanel()
 }
-function add(subject=center.value){
- const row={parent_keyword:subject||'',term:'',relation:'synonym',definition:'',source_position:''}
+function addSynonym(subject){
+ open({key:crypto.randomUUID(),after:newSynonym(subject)})
+ form.value.synonymOnly=true
+}
+function add(){
+ const row={parent_keyword:center.value||'',term:'',relation:'synonym',definition:'',source_position:''}
  open({key:crypto.randomUUID(),after:row})
 }
 function stage(){
@@ -169,6 +173,7 @@ onBeforeUnmount(()=>window.removeEventListener('beforeunload',beforeUnload))
  <div class="layout"><aside><h3>核心词</h3><button v-for="p in parents" :aria-pressed="center===p" @click="changeCenter(p)" :key="p">{{p}}</button></aside>
  <main><div class="bar"><h3>{{query?'全部匹配关系':center||'词条'}}</h3>
  <button v-if="issues.length" @click="openIssue(Math.min(cursor,issues.length-1))">继续处理退回项</button><button v-if="!query" @click="map=!map">{{map?'返回列表':'查看关系图'}}</button>
+ <button v-if="snapshot.editable&&center&&!query" @click="addSynonym(center)">为{{center}}添加同义表达</button>
  <button v-if="snapshot.editable" @click="add()">新增关系</button></div>
  <template v-if="map&&!query"><button v-if="trail.length" @click="center=trail.pop()">返回{{trail.at(-1)}}</button>
  <GraphNeighborhood :rows="rows" :center="center" @open="open" @center="follow"/></template>
@@ -178,7 +183,7 @@ onBeforeUnmount(()=>window.removeEventListener('beforeunload',beforeUnload))
  <button v-for="e in card.entries" :key="e.key" :aria-label="pathOf(e.row)" @click="open(e)">{{e.row.term}}
  <small v-if="edits[e.key]">{{!e.after?'拟移除':!e.before?'拟新增':'待提交'}}<template v-if="e.before&&e.after"> · {{differences(e.before,e.after).map(k=>fields[k]+'：'+fieldValue(e.before,k)+' → '+fieldValue(e.after,k)).join('；')}}</template></small></button>
  <template v-if="card.aliases.length"><small>同义表达</small><button v-for="e in card.aliases" :key="e.key" :aria-label="pathOf(e.row)" @click="open(e)">{{e.row.term}}<small v-if="edits[e.key]">待提交</small></button></template>
- <button v-if="snapshot.editable&&type==='narrower'&&card.entries[0].after" @click="add(card.row.term)">＋ 添加同义表达</button>
+ <button v-if="snapshot.editable&&type==='narrower'&&card.entries[0].after" @click="addSynonym(card.row.term)">＋ 添加同义表达</button>
  </div></template></section></template>
  </main></div>
  <details class="history"><summary>版本历史</summary><button v-for="h in snapshot.history" :key="h.version" @click="safeLeave(()=>load(h.version))">{{h.created_at?new Date(h.created_at).toLocaleDateString():h.version}} · {{h.reason}}</button></details>
@@ -194,9 +199,10 @@ onBeforeUnmount(()=>window.removeEventListener('beforeunload',beforeUnload))
  <template v-if="changes.length"><details><summary>预览推荐词组合</summary><p v-for="g in preview" :key="g.word">{{g.main}} <small v-if="g.extra">可补查：{{g.extra}}</small></p></details>
  <label>修改原因<input maxlength="500" v-model="reason"></label><button :disabled="busy" @click="save('save')">保存草稿</button> <button class="primary" :disabled="busy||!reason.trim()" @click="save('submit')">提交审核</button></template></section></div>
  <dialog v-if="form" @cancel.prevent="form=null" ref="drawer" class="panel" aria-label="关系详情">
- <header class="bar"><h3>{{form.initial.term?pathOf(form.initial):'新增关系'}}</h3><button @click="form=null">取消</button></header>
+ <header class="bar"><h3>{{form.synonymOnly?'为“'+form.initial.parent_keyword+'”添加同义表达':form.initial.term?pathOf(form.initial):'新增关系'}}</h3><button @click="form=null">取消</button></header>
  <p v-if="issue">退回补充 · 第 {{cursor+1}} 条，共 {{issues.length}} 条 <button v-if="issues.length>1" @click="openIssue((cursor+1)%issues.length)">跳到下一条</button></p>
- <fieldset :disabled="!snapshot.editable"><label v-for="(title,k) in fields" :key="k">{{title}}
+ <fieldset v-if="form.synonymOnly"><label>同义表达<input name="term" v-model="form.value.term" maxlength="200" placeholder="输入另一种写法"></label></fieldset>
+ <fieldset v-else :disabled="!snapshot.editable"><label v-for="(title,k) in fields" :key="k">{{title}}
  <select v-if="k==='relation'" :name="k" v-model="form.value[k]"><option v-for="(l,t) in relations" :value="t">{{l}}</option></select>
  <textarea v-else-if="k==='definition'" :name="k" v-model="form.value[k]" rows="2" maxlength="4000"></textarea>
  <input v-else :name="k" v-model="form.value[k]" :maxlength="k==='source_position'?500:200">
