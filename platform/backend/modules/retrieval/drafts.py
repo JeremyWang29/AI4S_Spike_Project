@@ -110,6 +110,9 @@ def build_draft(project, snapshot, base):
                 block["block_key"] = f"R{base.version}_{block['block_key']}"
                 previous.append(block)
             blocks = previous
+    # New releases copy unchanged rows with new IDs. Carry decisions only for identical sources.
+    old_graph = {r["id"]: r for r in base.input_snapshot.get("graph", [])} if base else {}
+    current_graph = {r["id"]: r for r in graph}
     for block in blocks:
         refs = block["term_refs"]
         for ref in refs:
@@ -117,7 +120,14 @@ def build_draft(project, snapshot, base):
                     base.scope_fingerprint != snapshot["scope"]["fingerprint"]):
                 ref["use"] = False
                 ref["stale"] = True
-            if ref.get("origin") == "graph" and not any(row["id"] == ref["source"] for row in graph):
+            if ref.get("origin") == "graph" and ref["source"] not in current_graph:
+                prior = old_graph.get(ref["source"])
+                match = next((row for row in suggestions if prior and not row["conflict"] and all(
+                    row[key] == prior[key] for key in ("parent_keyword", "term", "relation", "concept_id",
+                                                       "definition", "source_position", "license", "external_sharing_allowed"))), None)
+                if match:
+                    ref["source"] = match["id"]
+                    continue
                 ref["use"] = False
                 ref["stale"] = True
         for row in suggestions:

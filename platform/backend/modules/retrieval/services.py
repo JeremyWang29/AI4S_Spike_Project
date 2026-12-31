@@ -53,7 +53,21 @@ def plan_payload(plan):
     except BusinessError:
         matches = False
     if matches and "graph" in plan.input_snapshot:
-        matches = graph_terms_for(project.id, plan.input_snapshot["anchors"]) == plan.input_snapshot["graph"]
+        anchors = plan.input_snapshot["anchors"]
+        current = graph_terms_for(project.id, anchors)
+        def content(rows, anchor):
+            return sorted(fingerprint({k: v for k, v in row.items() if k not in ("id", "graph_version")})
+                          for row in rows if row["parent_keyword"] == anchor)
+        result["changed_graph_anchors"] = [a for a in anchors if content(current, a) != content(plan.input_snapshot["graph"], a)]
+        previous = plan.input_snapshot["graph"]
+        result["graph_differences"] = []
+        for anchor in result["changed_graph_anchors"]:
+            old = {r["term"]: r for r in previous if r["parent_keyword"] == anchor}
+            new = {r["term"]: r for r in current if r["parent_keyword"] == anchor}
+            revised = [w for w in old.keys() & new.keys() if content([old[w]], anchor) != content([new[w]], anchor)]
+            result["graph_differences"].append({"anchor": anchor, "added": sorted(new.keys()-old.keys()),
+                                                "removed": sorted(old.keys()-new.keys()), "revised": sorted(revised)})
+        matches = not result["changed_graph_anchors"]
     if matches and not project.external_processing_allowed:
         matches = not any(ref.get("origin") == "model" for refs in
                           SearchBlock.objects.filter(plan=plan).values_list("term_refs", flat=True) for ref in refs)

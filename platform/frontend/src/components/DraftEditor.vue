@@ -2,7 +2,7 @@
 import {computed,ref} from 'vue'
 
 const props=defineProps({plan:Object,source:Object,receipt:Object,disabled:Boolean})
-const emit=defineEmits(['save','cancel','dirty'])
+const emit=defineEmits(['save','cancel','dirty','edit-source'])
 const initial=props.source||props.plan
 const spans=initial.input_snapshot.concept_spans
 const groups=ref(initial.blocks.map(b=>({
@@ -108,6 +108,7 @@ function save(){
         <select v-model="word.relation" aria-label="词义关系" :disabled="word.blocked">
           <option v-for="(label,key) in relations" :key="key" :value="key">{{label}}</option>
         </select>
+        <button v-if="word.origin==='graph'" type="button" @click="emit('edit-source',initial.input_snapshot.graph.find(r=>r.id===word.source))">修改来源词条</button>
         <small>{{word.blocked?'待核对':word.source==='scope.main_question'?'研究问题':word.source==='scope.core_object'?'研究对象':word.source==='manual'||!word.origin?'手填':origins[word.origin]}}</small>
         <button v-if="extensions.includes(word.relation)&&g.terms.length>1&&!word.blocked" @click="split(g,word)">单独补查</button>
         <button @click="g.terms.splice(index,1);emit('dirty')" :aria-label="'删除'+word.text">删除</button>

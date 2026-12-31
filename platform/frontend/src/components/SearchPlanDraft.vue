@@ -1,4 +1,5 @@
 <script setup>
+const emit=defineEmits(['edit-source'])
 import {watch,onBeforeUnmount,ref,nextTick,computed} from 'vue'
 import DraftEditor from './DraftEditor.vue'
 import {searchPlanController,taskScopeLabel} from '../searchPlanController.js'
@@ -48,6 +49,9 @@ async function supplement(plan,retry=false){
   }catch{
     if(currentPlan.value?.id===id)modelMessage.value='补词失败，可以继续编辑。'
   }
+}
+function editSource(row){
+  if(row&&(!dirty.value||window.confirm('离开将放弃检索草稿中尚未保存的修改。继续吗？')))emit('edit-source',row)
 }
 function startEdit(old=null){
   if(dirty.value&&!window.confirm('放弃尚未保存的修改？'))return
@@ -165,14 +169,17 @@ onBeforeUnmount(dispose)
         <p>草稿第 {{plan.version}} 版 · 范围第 {{plan.scope_version}} 版 · {{plan.template_id==='life_science'?'原生命科学规则':'通用词组'}}第 {{plan.template_version}} 版</p>
         <p v-if="plan.input_snapshot.reason">{{plan.input_snapshot.reason}}</p>
         <p v-if="plan.input_snapshot.source_id">以历史草稿第 {{history.find(h=>h.id===plan.input_snapshot.source_id)?.version}} 版为起点</p>
-        <p v-for="row in plan.input_snapshot.graph" :key="row.id">{{row.term}} · {{row.graph_version}} · {{row.source_position}}</p>
+        <p v-for="row in plan.input_snapshot.graph" :key="row.id">{{row.term}} · {{row.graph_version}} · {{row.source_position}} <button @click="editSource(row)">修改来源词条</button></p>
       </details>
       <p v-if="modelMessage&&editable&&scopeData?.providers?.ai==='AVAILABLE'" role="status">{{modelMessage}}</p>
       <button v-if="editable&&plan.input_snapshot.missing?.length&&inputs?.confirmation_id&&scopeData?.providers?.ai==='AVAILABLE'&&!modelMessage.includes('正在')"
         @click="supplement(plan,receipt?.result?.model_status==='FAILED')">{{receipt?.result?.model_status==='FAILED'?'重试 AI 补词':'查看补词建议'}}</button>
       <button v-if="editable&&!editing" @click="startEdit()">修改词组和任务</button>
+      <details v-for="diff in plan.graph_differences" :key="diff.anchor"><summary>{{diff.anchor}} 的图谱推荐有变化，查看差异</summary>
+        <p v-if="diff.added.length">新增：{{diff.added.join('、')}}</p><p v-if="diff.removed.length">移除：{{diff.removed.join('、')}}</p>
+        <p v-if="diff.revised.length">关系或来源已修订：{{diff.revised.join('、')}}</p><button :disabled="busy||project.role==='reviewer'" @click="generate">采用并生成新版</button></details>
       <DraftEditor v-if="editing" :key="source?.id||plan.id" :plan="plan" :source="source" :receipt="receipt"
-        :disabled="busy||scopeBusy||!editable" @dirty="dirty=true" @save="revise" @cancel="startEdit()"/>
+        :disabled="busy||scopeBusy||!editable" @edit-source="editSource" @dirty="dirty=true" @save="revise" @cancel="startEdit()"/>
       <template v-else>
       <p>展开词组查看来源和建议用词。同一组中匹配任意一个词即可。</p>
       <div class="blocks">

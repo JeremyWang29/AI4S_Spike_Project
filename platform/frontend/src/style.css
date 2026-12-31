@@ -2,6 +2,8 @@
 
 .locked-notice{margin:0 0 14px;padding:11px 14px;border:1px solid #dfc991;border-radius:10px;background:#fff6dc;color:#76520d}.locked-panel{opacity:.66;filter:saturate(.75)}
 
+.mobile-graph{display:none}
+@media(max-width:760px){.mobile-graph{display:block;margin-bottom:12px}}
 .scope-workspace .card {
   min-width:0;
   padding:16px;

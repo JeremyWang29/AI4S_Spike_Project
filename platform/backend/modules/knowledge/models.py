@@ -34,3 +34,18 @@ class GraphTerm(models.Model):
 
     class Meta:
         constraints = [models.UniqueConstraint(fields=('project_id', 'graph_version', 'concept_id', 'parent_keyword', 'relation'), name='graph_term_version_identity')]
+
+
+class GraphProposal(models.Model):
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    project = models.ForeignKey("projects.Project", on_delete=models.CASCADE)
+    shared = models.BooleanField(default=False)
+    author = models.ForeignKey("auth.User", on_delete=models.PROTECT, related_name="graph_submissions")
+    reviewer = models.ForeignKey("auth.User", null=True, on_delete=models.PROTECT, related_name="graph_assignments")
+    status = models.CharField(max_length=24, default="draft")
+    reason = models.CharField(max_length=500)
+    items = models.JSONField(default=list)
+    events = models.JSONField(default=list)
+    revision = models.PositiveIntegerField(default=0)
+    version = models.CharField(max_length=120, blank=True)
+    updated = models.DateTimeField(auto_now=True)

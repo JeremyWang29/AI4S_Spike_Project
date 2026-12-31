@@ -3,8 +3,14 @@ from modules.projects import views
 from modules.identity import views as identity
 from modules.retrieval import views as retrieval
 from modules.projects import suggestions, feedback
+from modules.knowledge import reviews
+from modules.knowledge.editor import graph
 
 urlpatterns = [
+    path("api/v1/projects/<uuid:project_id>/graph-proposals", reviews.proposals),
+    path("api/v1/graph-reviews", reviews.queue),
+    path("api/v1/graph-reviews/<uuid:proposal_id>", reviews.decide),
+    path("api/v1/projects/<uuid:project_id>/graph-terms", graph),
     path("api/v1/projects/<uuid:project_id>/search-facet-proposals/latest", retrieval.latest_facet_proposal),
     path("api/v1/projects/<uuid:project_id>/search-facet-decisions", retrieval.facet_decisions),
     path("api/v1/projects/<uuid:project_id>/search-facet-decisions/current", retrieval.current_facet_decision),

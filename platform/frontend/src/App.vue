@@ -8,6 +8,8 @@ import PreviewBadge from './components/PreviewBadge.vue'
 import ProjectForm from './components/ProjectForm.vue'
 import WorkflowStepper from './components/WorkflowStepper.vue'
 import ScopePanel from './components/ScopePanel.vue'
+import GraphRequest from './components/GraphRequest.vue'
+import GraphEditor from './components/GraphEditor.vue'
 import FacetDecisionPanel from './components/FacetDecisionPanel.vue'
 import SearchPlanDraft from './components/SearchPlanDraft.vue'
 import AccountPanel from './components/AccountPanel.vue'
@@ -15,6 +17,24 @@ import AccountPanel from './components/AccountPanel.vue'
 const session=ref({authenticated:false,username:null}),projects=ref([]),selected=ref(null),preview=ref(null),pendingCreate=ref(null)
 const booting=ref(true),busy=ref(false),error=ref(null),showCreate=ref(false),demoMode=ref(false)
 const showAccount=ref(false),scopeDrafts=ref({})
+const graphOpen=ref(false)
+const graphDrafts=ref({})
+const graphFocus=ref(null), reviewOpen=ref(false), queue=ref({items:[]}), queueError=ref('')
+async function openReviews(){
+  reviewOpen.value=true
+  queueError.value=''
+  try{queue.value=await api.reviewQueue()}catch(e){queueError.value=e.message}
+}
+function openGraph(row=null){
+  reviewOpen.value=false
+  graphFocus.value=row?.term?row:null
+  graphOpen.value=true
+  showAccount.value=false
+}
+function closeGraph(){
+  graphOpen.value=false
+  chooseStep(1)
+}
 const facetRefresh=ref(0)
 const scopeGroups=[
   {title:'对象与机制',fields:[['object','研究对象'],['mechanism','核心机制']]},
@@ -52,12 +72,12 @@ function scopeSaved(result){if(!selected.value||selected.value.demo||result.proj
 function revisionUpdated(result){if(selected.value&&result.project_id===selected.value.id){selected.value.revision=result.project_revision;projects.value=projects.value.map(project=>project.id===selected.value.id?{...selected.value}:project)}}
 
 async function login(values){busy.value=true;error.value=null;try{session.value=await api.login(values.username,values.password);await refreshProjects()}catch(e){error.value=e}finally{busy.value=false}}
-async function logout(){scopeDrafts.value={};try{await api.logout()}finally{session.value={authenticated:false,username:null};projects.value=[];selected.value=null;preview.value=null;demoMode.value=false}}
+async function logout(){try{await api.logout()}finally{reviewOpen.value=false;queue.value={items:[]};session.value={authenticated:false,username:null};projects.value=[];selected.value=null;preview.value=null;demoMode.value=false;graphOpen.value=false;scopeDrafts.value={};graphDrafts.value={}}}
 async function refreshProjects(){projects.value=(await api.projects()).items;if(projects.value.length)selectProject(projects.value[0])}
-function selectProject(project){draftConfirmed.value=false;selected.value={...project,role:project.role||'owner'};preview.value=loadPreview(project);demoMode.value=Boolean(project.demo);showCreate.value=false}
+function selectProject(project){reviewOpen.value=false;graphOpen.value=false;draftConfirmed.value=false;selected.value={...project,role:project.role||'owner'};preview.value=loadPreview(project);demoMode.value=Boolean(project.demo);showCreate.value=false}
 function loadDemo(){const project=demoProject();demoMode.value=true;session.value={authenticated:false,username:'示例访客'};projects.value=[project];selectProject(project)}
 async function createProject(values){busy.value=true;error.value=null;pendingCreate.value=creationAttempt(pendingCreate.value,values);try{const project=await api.createProject(values,pendingCreate.value.key);pendingCreate.value=null;projects.value=[project,...projects.value.filter(item=>item.id!==project.id)];selectProject(project);preview.value.activeStep=1}catch(e){error.value=e}finally{busy.value=false}}
-function chooseStep(index){preview.value.activeStep=index}
+function chooseStep(index){reviewOpen.value=false;graphOpen.value=false;preview.value.activeStep=index}
 function archiveAndInvalidate(stepIndex){const previous=preview.value;const meaningful=previous.execution.status!=='not_started'||previous.stopDecision||previous.corpusFrozen;if(meaningful){previous.history??=[];previous.history.push({invalidatedAt:new Date().toISOString(),execution:previous.execution,seeds:previous.seeds,evaluation:previous.evaluation,stopDecision:previous.stopDecision,corpus:previous.corpus});previous.history=previous.history.slice(-5)}const next=invalidateAfter(previous,stepIndex);if(stepIndex<=2){next.execution={status:'not_started',executedQuery:'',executedAt:'',hits:0,exported:0,sort:'',filters:'',truncated:false,file:null};next.seeds={highlyCited:0,latestQ1:0,deduped:0,shortfall:'请先导入新一轮初步检索结果。',concepts:[],relations:0};Object.assign(next.evaluation,{validGold:0,positiveGold:0,negativeGold:0,unknownCount:0,tuningRecall:0,tuningPrecision:0,independentRecall:0,independentPrecision:0,packageExposed:false});for(const key of Object.keys(next.evaluation.checks))next.evaluation.checks[key]=false;next.corpus={platformHits:0,imported:0,deduped:0,included:0,analyzable:0};next.corpusChecks={inclusion:false,dedupe:false}}preview.value=next}
 function updateScope(){archiveAndInvalidate(1);preview.value.scope.confirmed=false;preview.value.stepStates.scope='current'}
 function confirmScope(){if(!scopeComplete.value)return;preview.value.scope.confirmed=true;preview.value.stepStates.scope='complete';preview.value.stepStates.platforms='current';preview.value.activeStep=2}
@@ -91,19 +111,29 @@ const percent=value=>{
       <div class="brand"><b>AI4S</b><span>研究决策平台</span></div>
       <section class="project-switcher"><span class="overline light">我的项目</span><button v-for="project in projects" :key="project.id" :class="['project-option',{active:selected?.id===project.id}]" @click="selectProject(project)"><b>{{project.name}}</b><small>{{project.demo?'示例项目':'真实项目 · V'+project.revision}}</small></button><button v-if="session.authenticated" class="new-project" @click="showCreate=true">＋ 新建项目</button></section>
       <nav class="module-nav" aria-label="平台模块">
-        <button v-for="[id,label] in stages" :key="id" :class="{active:activeStep===moduleSteps[id]}"
-          :disabled="!preview||moduleSteps[id]===undefined" @click="chooseStep(moduleSteps[id])">
-          {{label}}<small v-if="moduleSteps[id]===undefined"> · 暂未开放</small>
+        <button v-for="[id,label] in stages" :key="id" :class="{active:graphOpen?id==='assets':activeStep===moduleSteps[id]}"
+          :disabled="!preview||(id==='assets'?selected.demo:moduleSteps[id]===undefined)"
+          @click="id==='assets'?openGraph():chooseStep(moduleSteps[id])">
+          {{label}}<small v-if="moduleSteps[id]===undefined&&(id!=='assets'||selected?.demo)"> · 暂未开放</small>
           <small v-else-if="moduleSteps[id]>=2"> · 仅供演示</small>
         </button>
       </nav>
-      <div class="account"><b>{{session.username}}</b><small>{{demoMode?'示例访客':'已登录'}}</small><button v-if="session.authenticated" @click="showAccount=!showAccount">账号、成员与任务</button><button v-if="session.authenticated" @click="logout">退出登录</button><button v-else @click="demoMode=false;selected=null;preview=null">退出示例</button></div>
+      <div class="account"><b>{{session.username}}</b><small>{{demoMode?'示例访客':'已登录'}}</small><button v-if="session.authenticated" @click="showAccount=!showAccount">账号、成员与任务</button><button v-if="session.authenticated" @click="openReviews">图谱审核</button><button v-if="session.authenticated" @click="logout">退出登录</button><button v-else @click="demoMode=false;selected=null;preview=null">退出示例</button></div>
     </aside>
 
-    <main v-if="selected&&preview" class="main-area">
+    <main v-if="reviewOpen" class="main-area"><section class="card">
+      <h1>图谱审核</h1><button @click="reviewOpen=false">返回工作区</button> <button @click="openReviews">刷新待办</button>
+      <p v-if="queueError" role="alert">{{queueError}}</p><p v-else-if="!queue.items.length">当前没有待审核申请。</p>
+      <GraphRequest v-for="item in queue.items" :key="item.id+'-'+item.revision" :item="item" :admin="queue.admin" @updated="openReviews"/>
+    </section></main>
+    <main v-else-if="selected&&preview" class="main-area">
       <header class="topbar"><div><span class="overline">项目 · {{selected.demo?'示例':'V'+selected.revision}}</span><h1>{{selected.name}}</h1><p>{{selected.direction}}</p></div><div class="header-actions"><PreviewBadge v-if="selected.demo"/><button class="secondary" @click="resetPreview">重置示例操作</button><button v-if="session.authenticated" class="primary" @click="showCreate=true">＋ 新建项目</button></div></header>
-      <div class="preview-banner"><b>{{selected.demo?'示例流程':'当前可用功能'}}</b><span>{{selected.demo?'这是示例项目。你可以试用各步骤，修改只保存在当前标签页。':'第 2 步可保存研究范围和检索草稿。确认范围后可导入真实记录。第 3 至 8 步仅供演示。'}}</span></div>
+      <div v-if="!graphOpen" class="preview-banner"><b>{{selected.demo?'示例流程':'当前可用功能'}}</b><span>{{selected.demo?'这是示例项目。你可以试用各步骤，修改只保存在当前标签页。':'第 2 步可保存研究范围和检索草稿。确认范围后可导入真实记录。第 3 至 8 步仅供演示。'}}</span></div>
       <AccountPanel v-if="showAccount&&session.authenticated" :key="selected.id" :session="session" :project="selected" @revoked="logout" @updated="revisionUpdated"/>
+      <button v-if="!graphOpen&&!selected.demo" class="secondary mobile-graph" @click="openGraph">知识图谱管理</button>
+      <GraphEditor v-if="graphOpen" :key="selected.id" :project="selected" :drafts="graphDrafts" :focus="graphFocus"
+        @saved="revisionUpdated" @close="closeGraph"/>
+      <template v-else>
       <WorkflowStepper :active="activeStep" :states="preview.stepStates" @select="chooseStep"/>
 
       <div class="content-grid">
@@ -121,7 +151,7 @@ const percent=value=>{
             <ScopePanel :key="selected.id" :project="selected" :facet-refresh="facetRefresh" :drafts="scopeDrafts" @saved="scopeSaved">
               <template #plan="{needsSave,canPrepare,busy,prepare,scopeData,core,question}">
                 <SearchPlanDraft :key="'plan-'+selected.id+'-'+facetRefresh" :project="selected"
-                  :needs-save="needsSave" :can-prepare="canPrepare" :scope-busy="busy" :prepare="prepare" :scope-data="scopeData" :core="core" :question="question"/>
+                  @edit-source="openGraph" :needs-save="needsSave" :can-prepare="canPrepare" :scope-busy="busy" :prepare="prepare" :scope-data="scopeData" :core="core" :question="question"/>
               </template>
               <template #default="{project,setDomains}">
                 <FacetDecisionPanel :key="'facets-'+selected.id" :project="project" @domains="setDomains" @confirmed="facetRefresh++"/>
@@ -175,6 +205,7 @@ const percent=value=>{
 
         <aside class="context-panel"><h3>当前进度</h3><dl><div><dt>范围版本</dt><dd>V{{selected.scope_version||1}}</dd></div><div><dt>当前步骤</dt><dd>{{currentStep.label}}</dd></div><div><dt>保存位置</dt><dd>{{['project','scope'].includes(currentStep.id)&&!selected.demo?'服务器（修改后请保存）':'当前标签页（示例）'}}</dd></div></dl><h4>下一步要做什么？</h4><div v-if="sideBlockers.length" class="mini-blocker" v-for="item in sideBlockers" :key="item.code"><b>{{item.message}}</b><small>{{item.recovery}}</small></div><p v-else class="empty-note">可以继续操作。</p><details><summary>如何判断步骤是否完成？</summary><p>{{selected.demo?'示例中的步骤状态随你的操作更新。':'确认研究范围后，第 2 步显示已完成。检索草稿仍需单独核对。第 3 至 8 步的状态只反映示例操作。'}}</p></details></aside>
       </div>
+      </template>
     </main>
 
     <div v-else class="empty-project"><div><h1>从一个研究方向开始</h1><p>创建项目只需要名称、研究方向和至少一个核心关键词。</p><button class="primary" @click="showCreate=true">＋ 新建项目</button><button class="text-button" @click="loadDemo">体验示例项目</button></div></div>
