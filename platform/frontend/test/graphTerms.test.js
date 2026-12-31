@@ -11,3 +11,19 @@ test('reviewed translations and explicit plural variants keep individually edita
   assert.deepEqual(cards.map(c=>c.entries.map(e=>e.key)),[['zh','en','pl'],['b'],['x']])
   assert.equal(conceptRows(applyEntries([...rows,row('amb','其他译法','review#A01')],{})).some(c=>c.entries.some(e=>e.key==='zh')&&c.entries.some(e=>e.key==='en')),false)
 })
+
+test('a narrower concept owns multiple synonym edges across scripts and evidence sources',()=>{
+ const row=(id,parent_keyword,relation,term,source_position)=>({id,parent_keyword,relation,term,source_position,graph_version:'v1'})
+ const child='氧化铝基刀片'
+ const rows=[row('cn','陶瓷刀片','narrower',child,'audit#A06'),
+   row('en','陶瓷刀片','narrower','alumina-based insert','audit#A06'),
+   row('a',child,'synonym','Al2O3 insert','研究者意见'),
+   row('b',child,'synonym','Al2O3刀片','研究者意见'),
+   row('c','陶瓷刀片','narrower','氧化铝-氧化锆刀片','audit#A07')]
+ const cards=conceptRows(applyEntries(rows,{}))
+ const concept=cards.find(c=>c.key==='cn')
+ assert.deepEqual([...concept.entries,...concept.aliases].map(e=>e.row.term),
+   [child,'alumina-based insert','Al2O3 insert','Al2O3刀片'])
+ assert.deepEqual(concept.aliases.map(e=>[e.row.parent_keyword,e.row.relation]),[[child,'synonym'],[child,'synonym']])
+ assert.deepEqual(cards.find(c=>c.key==='c').aliases,[])
+})

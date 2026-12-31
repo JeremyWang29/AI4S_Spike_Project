@@ -16,7 +16,7 @@ const rows=computed(()=>applyEntries(snapshot.value?.rows||[],edits.value))
 const parents=computed(()=>[...new Set([...props.project.core_keywords,...rows.value.map(e=>e.row.parent_keyword)])])
 const visible=computed(()=>{
  const q=query.value.trim().toLowerCase()
- return conceptRows(rows.value).filter(card=>q?card.entries.some(e=>[e.row,e.before].some(r=>r&&pathOf(r).toLowerCase().includes(q))):card.row.parent_keyword===center.value)
+ return conceptRows(rows.value).filter(card=>q?[...card.entries,...card.aliases].some(e=>[e.row,e.before].some(r=>r&&pathOf(r).toLowerCase().includes(q))):card.row.parent_keyword===center.value)
 })
 const changes=computed(()=>rows.value.filter(r=>edits.value[r.key]))
 const own=computed(()=>requests.value.filter(p=>p.mine))
@@ -72,8 +72,8 @@ function open(e){
  error.value=''
  focusPanel()
 }
-function add(){
- const row={parent_keyword:center.value||'',term:'',relation:'synonym',definition:'',source_position:''}
+function add(subject=center.value){
+ const row={parent_keyword:subject||'',term:'',relation:'synonym',definition:'',source_position:''}
  open({key:crypto.randomUUID(),after:row})
 }
 function stage(){
@@ -169,14 +169,17 @@ onBeforeUnmount(()=>window.removeEventListener('beforeunload',beforeUnload))
  <div class="layout"><aside><h3>核心词</h3><button v-for="p in parents" :aria-pressed="center===p" @click="changeCenter(p)" :key="p">{{p}}</button></aside>
  <main><div class="bar"><h3>{{query?'全部匹配关系':center||'词条'}}</h3>
  <button v-if="issues.length" @click="openIssue(Math.min(cursor,issues.length-1))">继续处理退回项</button><button v-if="!query" @click="map=!map">{{map?'返回列表':'查看关系图'}}</button>
- <button v-if="snapshot.editable" @click="add">新增关系</button></div>
+ <button v-if="snapshot.editable" @click="add()">新增关系</button></div>
  <template v-if="map&&!query"><button v-if="trail.length" @click="center=trail.pop()">返回{{trail.at(-1)}}</button>
  <GraphNeighborhood :rows="rows" :center="center" @open="open" @center="follow"/></template>
  <template v-else><p v-if="!visible.length">没有匹配的关系。</p><section v-for="(label,type) in relations" :key="type">
  <template v-if="visible.some(e=>e.row.relation===type)"><h4>{{label}}</h4><div class="concept-line" v-for="card in visible.filter(e=>e.row.relation===type)" :key="card.key">
  <span>{{card.row.parent_keyword}} → {{label}} →</span>
  <button v-for="e in card.entries" :key="e.key" :aria-label="pathOf(e.row)" @click="open(e)">{{e.row.term}}
- <small v-if="edits[e.key]">{{!e.after?'拟移除':!e.before?'拟新增':'待提交'}}<template v-if="e.before&&e.after"> · {{differences(e.before,e.after).map(k=>fields[k]+'：'+fieldValue(e.before,k)+' → '+fieldValue(e.after,k)).join('；')}}</template></small></button></div></template></section></template>
+ <small v-if="edits[e.key]">{{!e.after?'拟移除':!e.before?'拟新增':'待提交'}}<template v-if="e.before&&e.after"> · {{differences(e.before,e.after).map(k=>fields[k]+'：'+fieldValue(e.before,k)+' → '+fieldValue(e.after,k)).join('；')}}</template></small></button>
+ <template v-if="card.aliases.length"><small>同义表达</small><button v-for="e in card.aliases" :key="e.key" :aria-label="pathOf(e.row)" @click="open(e)">{{e.row.term}}<small v-if="edits[e.key]">待提交</small></button></template>
+ <button v-if="snapshot.editable&&type==='narrower'&&card.entries[0].after" @click="add(card.row.term)">＋ 添加同义表达</button>
+ </div></template></section></template>
  </main></div>
  <details class="history"><summary>版本历史</summary><button v-for="h in snapshot.history" :key="h.version" @click="safeLeave(()=>load(h.version))">{{h.created_at?new Date(h.created_at).toLocaleDateString():h.version}} · {{h.reason}}</button></details>
  </template>

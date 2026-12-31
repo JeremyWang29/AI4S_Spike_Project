@@ -60,5 +60,25 @@ export function conceptRows(entries) {
     const singular=singulars.get(formKey(r,r.term.slice(0,-1)))
     if (singular) { singular.entries.push(card.entries[0]); hidden.add(card.key) }
   }
-  return cards.filter(c=>!hidden.has(c.key))
+  const visible=cards.filter(c=>!hidden.has(c.key))
+  // A narrower concept is also a subject in its own right. Follow only its
+  // direct synonym edges; keep their original identifiers and relation type.
+  const synonyms=new Map()
+  for(const e of entries){
+    if(!e.after||e.after.relation!=='synonym')continue
+    const word=e.after.parent_keyword
+    if(!synonyms.has(word))synonyms.set(word,[])
+    synonyms.get(word).push(e)
+  }
+  for(const card of visible){
+    card.aliases=[]
+    if(card.row.relation!=='narrower'||!card.entries[0].after)continue
+    const seen=new Set(card.entries.map(e=>e.row.term.toLowerCase()))
+    for(const e of synonyms.get(card.row.term)||[]){
+      if(seen.has(e.row.term.toLowerCase()))continue
+      seen.add(e.row.term.toLowerCase())
+      card.aliases.push(e)
+    }
+  }
+  return visible
 }

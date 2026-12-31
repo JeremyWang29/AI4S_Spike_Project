@@ -5,8 +5,9 @@ const props=defineProps({rows:Array,center:String})
 const emit=defineEmits(['open','center'])
 const expanded=ref({})
 watch(()=>props.center,()=>expanded.value={})
+const cards=computed(()=>conceptRows(props.rows))
 const branches=computed(()=>Object.entries(relations).map(([key,label])=>({
- key,label,edges:conceptRows(props.rows.filter(e=>e.row.relation===key&&(e.row.parent_keyword===props.center||e.row.term===props.center)))
+ key,label,edges:cards.value.filter(e=>e.row.relation===key&&(e.row.parent_keyword===props.center||e.entries.some(word=>word.row.term===props.center)))
 })).filter(g=>g.edges.length))
 const neighbor=e=>e.row.parent_keyword===props.center?e.row.term:e.row.parent_keyword
 </script>
@@ -17,7 +18,8 @@ const neighbor=e=>e.row.parent_keyword===props.center?e.row.term:e.row.parent_ke
   <button class="branch-title" :aria-expanded="!!expanded[g.key]" @click="expanded[g.key]=!expanded[g.key]">{{g.label}} · {{g.edges.length}} {{expanded[g.key]?'−':'＋'}}</button>
   <div v-if="expanded[g.key]" v-for="e in g.edges" :key="e.key" class="edge">
    <button :aria-label="pathOf(e.row)" @click="emit('open',e.entries[0])">{{e.row.parent_keyword===center?'→':'←'}} {{g.label}}</button>
-   <button v-for="word in e.entries" :key="word.key" :aria-label="pathOf(word.row)" @click="emit('open',word)">{{neighbor(word)}}</button>
+   <button v-for="word in e.entries" :key="word.key" :aria-label="pathOf(word.row)" @click="emit('open',word)">{{e.row.parent_keyword===center?word.row.term:e.row.parent_keyword}}</button>
+   <template v-if="e.aliases.length&&e.row.parent_keyword===center"><small>同义表达</small><button v-for="alias in e.aliases" :key="alias.key" @click="emit('open',alias)">{{alias.row.term}}</button></template>
    <button class="recenter" @click="emit('center',neighbor(e))">以{{neighbor(e)}}为中心查看</button>
   </div>
  </section></div>
